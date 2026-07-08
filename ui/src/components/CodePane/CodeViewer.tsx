@@ -1,4 +1,4 @@
-import { AlertCircle, FileWarning } from 'lucide-react';
+import { AlertCircle, ChevronsUpDown, FileWarning } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { tokenizarLinhas } from '../../lib/shiki';
@@ -20,6 +20,13 @@ type EstadoCodigo =
   | { tipo: 'binario'; bytes: number }
   | { tipo: 'nao-encontrado' }
   | { tipo: 'erro'; mensagem: string };
+
+type Segmento = { tipo: 'codigo' | 'gap'; inicio: number; fim: number };
+
+// Modo foco: quantas linhas de contexto ao redor de cada trecho alterado, e a
+// "ponte" mínima — buracos menores que isso não valem colapsar, ficam visíveis.
+const CONTEXTO_FOCO = 3;
+const PONTE_FOCO = 6;
 
 const blobCache = new Map<string, Promise<BlobResposta>>();
 
@@ -87,6 +94,71 @@ function estaDestacada(linha: number, faixas: Array<[number, number]>): boolean 
   return faixas.some(([inicio, fim]) => linha >= inicio && linha <= fim);
 }
 
+// Regiões a exibir no modo foco: cada trecho destacado (e cada marcador de
+// remoção) expandido com contexto, com regiões próximas fundidas.
+function faixasVisiveis(
+  total: number,
+  destaques: Array<[number, number]>,
+  marcadores: number[],
+): Array<[number, number]> {
+  const pontos: Array<[number, number]> = [];
+
+  for (const [inicio, fim] of destaques) {
+    pontos.push([inicio, fim]);
+  }
+
+  for (const apos of marcadores) {
+    pontos.push([Math.max(1, apos), Math.min(total, apos + 1)]);
+  }
+
+  if (pontos.length === 0) {
+    return [[1, total]];
+  }
+
+  const expandidas = pontos
+    .map(
+      ([inicio, fim]): [number, number] => [
+        Math.max(1, inicio - CONTEXTO_FOCO),
+        Math.min(total, fim + CONTEXTO_FOCO),
+      ],
+    )
+    .sort((a, b) => a[0] - b[0]);
+
+  const fundidas: Array<[number, number]> = [];
+
+  for (const faixa of expandidas) {
+    const ultima = fundidas.at(-1);
+
+    if (ultima && faixa[0] <= ultima[1] + 1 + PONTE_FOCO) {
+      ultima[1] = Math.max(ultima[1], faixa[1]);
+    } else {
+      fundidas.push([...faixa]);
+    }
+  }
+
+  return fundidas;
+}
+
+function construirSegmentos(total: number, visiveis: Array<[number, number]>): Segmento[] {
+  const segmentos: Segmento[] = [];
+  let cursor = 1;
+
+  for (const [inicio, fim] of visiveis) {
+    if (inicio > cursor) {
+      segmentos.push({ tipo: 'gap', inicio: cursor, fim: inicio - 1 });
+    }
+
+    segmentos.push({ tipo: 'codigo', inicio, fim });
+    cursor = fim + 1;
+  }
+
+  if (cursor <= total) {
+    segmentos.push({ tipo: 'gap', inicio: cursor, fim: total });
+  }
+
+  return segmentos;
+}
+
 function formatarBytes(bytes: number): string {
   if (bytes < 1024) {
     return `${bytes} bytes`;
@@ -151,17 +223,91 @@ function TokenSpan({ token }: { token: TokenLinha }) {
   return <span style={{ color: token.color, backgroundColor: token.bgColor }}>{token.content}</span>;
 }
 
+function LinhaCodigo({
+  numeroLinha,
+  tokens,
+  textoLinha,
+  destacada,
+  ribbonAntes,
+}: {
+  numeroLinha: number;
+  tokens: TokenLinha[];
+  textoLinha: string;
+  destacada: boolean;
+  ribbonAntes: boolean;
+}) {
+  return (
+    <div>
+      {ribbonAntes ? <RibbonRemocao /> : null}
+      <div
+        data-highlight-line={numeroLinha}
+        className={`grid min-w-max grid-cols-[4.75rem_1fr] pr-4 transition-colors ${
+          destacada
+            ? 'border-l-2 border-emerald-300/80 bg-emerald-300/[0.105]'
+            : 'border-l-2 border-transparent hover:bg-white/[0.025]'
+        }`}
+      >
+        <span className="select-none border-r border-white/5 pr-4 text-right text-xs tabular-nums text-slate-600">
+          {numeroLinha}
+        </span>
+        <span className="whitespace-pre pl-4">
+          {tokens.length > 0 ? (
+            tokens.map((token, tokenIndice) => (
+              <TokenSpan key={`${numeroLinha}:${tokenIndice}`} token={token} />
+            ))
+          ) : textoLinha.length > 0 ? (
+            textoLinha
+          ) : (
+            ' '
+          )}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function BotaoGap({
+  linhas,
+  onExpandir,
+}: {
+  linhas: number;
+  onExpandir: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onExpandir}
+      className="group flex w-full items-center gap-3 border-y border-white/5 bg-white/[0.015] px-4 py-1.5 text-left text-xs text-slate-500 transition hover:bg-cyan-300/[0.06] hover:text-cyan-100"
+    >
+      <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-60 group-hover:opacity-100" />
+      <span className="tabular-nums">
+        {linhas} {linhas === 1 ? 'linha inalterada' : 'linhas inalteradas'} — clique para expandir
+      </span>
+    </button>
+  );
+}
+
 export function CodeViewer() {
   const sessao = useReplayStore((estado) => estado.sessao);
   const passoAtual = useReplayStore((estado) => estado.passoAtual);
   const arquivoAtivo = useReplayStore((estado) => estado.arquivoAtivo);
   const setArquivoAtivo = useReplayStore((estado) => estado.setArquivoAtivo);
   const [estadoCodigo, setEstadoCodigo] = useState<EstadoCodigo>({ tipo: 'carregando' });
+  const [modoFoco, setModoFoco] = useState(true);
+  const [gapsAbertos, setGapsAbertos] = useState<Set<number>>(new Set());
+  const [chaveAnterior, setChaveAnterior] = useState('sem-arquivo');
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const passo = sessao?.passos[passoAtual] ?? null;
   const arquivo = passo?.arquivos[arquivoAtivo] ?? passo?.arquivos[0] ?? null;
   const chaveScroll = arquivo && passo ? `${passo.id}:${arquivo.caminho}` : 'sem-arquivo';
+
+  // Trocou de arquivo/passo: recolhe os gaps (os índices não valem entre arquivos).
+  // Ajuste de estado durante o render — padrão recomendado, sem effect/cascata.
+  if (chaveScroll !== chaveAnterior) {
+    setChaveAnterior(chaveScroll);
+    setGapsAbertos(new Set());
+  }
 
   useScrollToHighlight(containerRef, chaveScroll, arquivo?.linhasDestaque ?? []);
 
@@ -230,6 +376,18 @@ export function CodeViewer() {
     );
   }
 
+  // Só faz sentido focar quando há trechos destacados para isolar.
+  const podeFocar = arquivo.linhasDestaque.length > 0;
+  const focoAtivo = modoFoco && podeFocar;
+
+  function abrirGap(inicio: number) {
+    setGapsAbertos((atual) => {
+      const proximo = new Set(atual);
+      proximo.add(inicio);
+      return proximo;
+    });
+  }
+
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0c111b] shadow-2xl shadow-black/30">
       <header className="border-b border-white/10 bg-[#0b1019]/95 px-4 py-3">
@@ -240,9 +398,37 @@ export function CodeViewer() {
             </p>
             <h2 className="mt-1 truncate font-mono text-sm text-slate-100">{arquivo.caminho}</h2>
           </div>
-          <span className="rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-slate-300">
-            {statusTexto[arquivo.status]}
-          </span>
+          <div className="flex items-center gap-2">
+            {podeFocar ? (
+              <div className="flex overflow-hidden rounded-md border border-white/10 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setModoFoco(true)}
+                  className={`px-2.5 py-1 font-medium transition ${
+                    modoFoco
+                      ? 'bg-cyan-300/15 text-cyan-100'
+                      : 'bg-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Só mudanças
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModoFoco(false)}
+                  className={`border-l border-white/10 px-2.5 py-1 font-medium transition ${
+                    modoFoco
+                      ? 'bg-transparent text-slate-400 hover:text-slate-200'
+                      : 'bg-cyan-300/15 text-cyan-100'
+                  }`}
+                >
+                  Arquivo inteiro
+                </button>
+              </div>
+            ) : null}
+            <span className="rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-slate-300">
+              {statusTexto[arquivo.status]}
+            </span>
+          </div>
         </div>
       </header>
 
@@ -280,51 +466,60 @@ export function CodeViewer() {
           />
         ) : null}
 
-        {estadoCodigo.tipo === 'pronto' ? (
-          <div
-            className={`py-3 font-mono text-[13px] leading-6 text-slate-300 ${
-              arquivo.status === 'D' ? 'opacity-55 grayscale' : ''
-            }`}
-          >
-            {quebrarLinhas(estadoCodigo.conteudo).map((textoLinha, indice) => {
-              const numeroLinha = indice + 1;
-              const tokens = estadoCodigo.tokens[indice] ?? [];
-              const destacada = estaDestacada(numeroLinha, arquivo.linhasDestaque);
+        {estadoCodigo.tipo === 'pronto'
+          ? (() => {
+              const linhas = quebrarLinhas(estadoCodigo.conteudo);
+              const total = linhas.length;
+              const visiveis = focoAtivo
+                ? faixasVisiveis(total, arquivo.linhasDestaque, [...linhasRemocao])
+                : ([[1, total]] as Array<[number, number]>);
+              const segmentos = construirSegmentos(total, visiveis);
+              const tokensPorLinha = estadoCodigo.tokens;
 
               return (
-                <div key={numeroLinha}>
-                  {linhasRemocao.has(numeroLinha - 1) ? <RibbonRemocao /> : null}
-                  <div
-                    data-highlight-line={numeroLinha}
-                    className={`grid min-w-max grid-cols-[4.75rem_1fr] pr-4 transition-colors ${
-                      destacada
-                        ? 'border-l-2 border-emerald-300/80 bg-emerald-300/[0.105]'
-                        : 'border-l-2 border-transparent hover:bg-white/[0.025]'
-                    }`}
-                  >
-                    <span className="select-none border-r border-white/5 pr-4 text-right text-xs tabular-nums text-slate-600">
-                      {numeroLinha}
-                    </span>
-                    <span className="whitespace-pre pl-4">
-                      {tokens.length > 0 ? (
-                        tokens.map((token, tokenIndice) => (
-                          <TokenSpan key={`${numeroLinha}:${tokenIndice}`} token={token} />
-                        ))
-                      ) : textoLinha.length > 0 ? (
-                        textoLinha
-                      ) : (
-                        '\u00a0'
-                      )}
-                    </span>
-                  </div>
+                <div
+                  className={`py-3 font-mono text-[13px] leading-6 text-slate-300 ${
+                    arquivo.status === 'D' ? 'opacity-55 grayscale' : ''
+                  }`}
+                >
+                  {segmentos.map((segmento) => {
+                    const expandido = segmento.tipo === 'codigo' || gapsAbertos.has(segmento.inicio);
+
+                    if (!expandido) {
+                      return (
+                        <BotaoGap
+                          key={`gap-${segmento.inicio}`}
+                          linhas={segmento.fim - segmento.inicio + 1}
+                          onExpandir={() => abrirGap(segmento.inicio)}
+                        />
+                      );
+                    }
+
+                    const numeros: number[] = [];
+                    for (let n = segmento.inicio; n <= segmento.fim; n += 1) {
+                      numeros.push(n);
+                    }
+
+                    return (
+                      <div key={`bloco-${segmento.inicio}`}>
+                        {numeros.map((numeroLinha) => (
+                          <LinhaCodigo
+                            key={numeroLinha}
+                            numeroLinha={numeroLinha}
+                            tokens={tokensPorLinha[numeroLinha - 1] ?? []}
+                            textoLinha={linhas[numeroLinha - 1] ?? ''}
+                            destacada={estaDestacada(numeroLinha, arquivo.linhasDestaque)}
+                            ribbonAntes={linhasRemocao.has(numeroLinha - 1)}
+                          />
+                        ))}
+                      </div>
+                    );
+                  })}
+                  {linhasRemocao.has(total) ? <RibbonRemocao /> : null}
                 </div>
               );
-            })}
-            {linhasRemocao.has(quebrarLinhas(estadoCodigo.conteudo).length) ? (
-              <RibbonRemocao />
-            ) : null}
-          </div>
-        ) : null}
+            })()
+          : null}
       </div>
     </section>
   );
