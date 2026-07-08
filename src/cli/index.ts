@@ -1,11 +1,13 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import {
   executarComandoRecordOuSessions,
   montarSessaoShadowParaExport,
 } from './cmd-record.ts';
+import { servirRepositorio } from './serve.ts';
 import { resolverGitRoot } from '../core/git.ts';
 import { extrairPassosDeCommits, montarSessao } from '../core/steps.ts';
 import { DEFAULT_PORT } from '../shared/constants.ts';
@@ -14,10 +16,12 @@ import { createApp } from '../server/app.ts';
 import { FixtureBlobProvider } from '../server/fixture-blobs.ts';
 import { openBrowser } from '../server/open-browser.ts';
 import { startServer } from '../server/start.ts';
+import type { OpcoesServirRepositorio } from './serve.ts';
 
 const USO = `Uso:
   replay --fixture [--port 4517] [--no-open]
   replay demo [--port 4517] [--no-open]
+  replay <caminho> [--port 4517] [--no-open] [--sem-ia] [--provider codex|claude|none] [--sessao <id|ultima>] [--commits N] [--desde ref]
   replay --fixture --export arquivo.json
   replay <caminho> --export arquivo.json [--commits N] [--desde ref] [--sem-ia] [--no-open]
   replay <caminho> --export arquivo.json --sessao <id|ultima>
@@ -27,17 +31,16 @@ const USO = `Uso:
   replay sessions list [caminho]
   replay sessions clean [caminho] [--id sessionId]
   replay annotate <arquivo-session.json> [--provider codex|claude|none] [--limit N]
-  replay <caminho>
 
 Opções:
   --fixture          Usa a sessão demo local
   --port <n>        Porta preferida do servidor local
   --no-open         Não abre o navegador automaticamente
-  --sem-ia          Aceito nesta fase, ainda sem efeito
-  --provider <nome> Aceito nesta fase, ainda sem efeito
-  --commits <n>     Quantidade de commits recentes para exportar
-  --desde <ref>     Exporta commits em <ref>..HEAD
-  --sessao <id>     Exporta uma sessão shadow por id ou "ultima"
+  --sem-ia          Usa anotação mecânica local, sem chamar provider externo
+  --provider <nome> Provider de anotação em segundo plano: codex, claude ou none
+  --commits <n>     Quantidade de commits recentes para servir/exportar
+  --desde <ref>     Usa commits em <ref>..HEAD
+  --sessao <id>     Usa uma sessão shadow por id ou "ultima"
   --export <arquivo> Exporta a sessão e encerra
   --help            Mostra esta ajuda`;
 
@@ -54,8 +57,12 @@ interface ValoresCli {
   export?: string;
 }
 
-async function carregarFixture() {
-  const root = process.cwd();
+function packageRoot(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+}
+
+export async function carregarFixture() {
+  const root = packageRoot();
   const sessionPath = resolve(root, 'fixtures/demo-session/session.json');
   const blobsRoot = resolve(root, 'fixtures/demo-session/blobs');
   const raw = await readFile(sessionPath, 'utf8');
@@ -80,13 +87,6 @@ function normalizarPorta(valor: string | undefined): number {
   return porta;
 }
 
-function registrarOpcoesFuturas(valores: ValoresCli): void {
-  void {
-    semIa: valores['sem-ia'] === true,
-    provider: valores.provider ?? 'none',
-  };
-}
-
 async function exportarFixture(caminho: string): Promise<void> {
   const { sessao } = await carregarFixture();
   const destino = resolve(process.cwd(), caminho);
@@ -108,6 +108,16 @@ function normalizarCommits(valor: string | undefined): number | undefined {
   }
 
   return commits;
+}
+
+function normalizarProvider(valores: ValoresCli): OpcoesServirRepositorio['provider'] | null {
+  const provider = valores['sem-ia'] === true ? 'none' : valores.provider ?? 'codex';
+
+  if (provider === 'codex' || provider === 'claude' || provider === 'none') {
+    return provider;
+  }
+
+  return null;
 }
 
 async function exportarRepositorio(
@@ -157,7 +167,29 @@ async function iniciarFixture(valores: ValoresCli): Promise<void> {
   }
 }
 
-async function main(args: string[]): Promise<number> {
+async function iniciarRepositorio(caminhoRepo: string, valores: ValoresCli): Promise<boolean> {
+  const provider = normalizarProvider(valores);
+
+  if (!provider) {
+    console.error('Erro: --provider deve ser codex, claude ou none.');
+    console.error(USO);
+    return false;
+  }
+
+  await servirRepositorio({
+    caminho: caminhoRepo,
+    porta: normalizarPorta(valores.port),
+    abrirNavegador: valores['no-open'] !== true,
+    provider,
+    sessaoId: valores.sessao,
+    commits: normalizarCommits(valores.commits),
+    desde: valores.desde,
+  });
+
+  return true;
+}
+
+export async function main(args: string[]): Promise<number> {
   if (args[0] === 'record' || args[0] === 'sessions') {
     return executarComandoRecordOuSessions(args);
   }
@@ -197,8 +229,6 @@ async function main(args: string[]): Promise<number> {
   const valores = parsed.values as ValoresCli;
   const [comando] = parsed.positionals;
 
-  registrarOpcoesFuturas(valores);
-
   if (valores.help) {
     console.log(USO);
     return 0;
@@ -229,8 +259,7 @@ async function main(args: string[]): Promise<number> {
     }
 
     if (comando) {
-      console.error('A visualização de repositórios reais chega na fase 4. Use --export ou --fixture.');
-      return 2;
+      return (await iniciarRepositorio(comando, valores)) ? 0 : 2;
     }
 
     console.log(USO);
@@ -242,5 +271,15 @@ async function main(args: string[]): Promise<number> {
   }
 }
 
-const codigo = await main(process.argv.slice(2));
-process.exitCode = codigo;
+function deveExecutarCli(): boolean {
+  const entrada = process.argv[1] ? resolve(process.argv[1]) : '';
+  const modulo = fileURLToPath(import.meta.url);
+  const entradaNormalizada = entrada.replaceAll('\\', '/');
+
+  return entrada === modulo || entradaNormalizada.endsWith('/bin/replay.js');
+}
+
+if (deveExecutarCli()) {
+  const codigo = await main(process.argv.slice(2));
+  process.exitCode = codigo;
+}
