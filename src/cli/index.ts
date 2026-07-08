@@ -2,6 +2,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { resolverGitRoot } from '../core/git.ts';
+import { extrairPassosDeCommits, montarSessao } from '../core/steps.ts';
 import { DEFAULT_PORT } from '../shared/constants.ts';
 import { sessionSchema } from '../shared/session-schema.ts';
 import { createApp } from '../server/app.ts';
@@ -13,6 +15,7 @@ const USO = `Uso:
   replay --fixture [--port 4517] [--no-open]
   replay demo [--port 4517] [--no-open]
   replay --fixture --export arquivo.json
+  replay <caminho> --export arquivo.json [--commits N] [--desde ref] [--sem-ia] [--no-open]
   replay <caminho>
 
 Opções:
@@ -21,8 +24,9 @@ Opções:
   --no-open         Não abre o navegador automaticamente
   --sem-ia          Aceito nesta fase, ainda sem efeito
   --provider <nome> Aceito nesta fase, ainda sem efeito
-  --commits <n>     Aceito nesta fase, ainda sem efeito
-  --export <arquivo> Exporta a sessão fixture e encerra
+  --commits <n>     Quantidade de commits recentes para exportar
+  --desde <ref>     Exporta commits em <ref>..HEAD
+  --export <arquivo> Exporta a sessão e encerra
   --help            Mostra esta ajuda`;
 
 interface ValoresCli {
@@ -33,6 +37,7 @@ interface ValoresCli {
   'sem-ia'?: boolean;
   provider?: string;
   commits?: string;
+  desde?: string;
   export?: string;
 }
 
@@ -66,7 +71,6 @@ function registrarOpcoesFuturas(valores: ValoresCli): void {
   void {
     semIa: valores['sem-ia'] === true,
     provider: valores.provider ?? 'none',
-    commits: valores.commits ? Number(valores.commits) : null,
   };
 }
 
@@ -77,6 +81,43 @@ async function exportarFixture(caminho: string): Promise<void> {
   await mkdir(dirname(destino), { recursive: true });
   await writeFile(destino, `${JSON.stringify(sessao, null, 2)}\n`, 'utf8');
   console.log(`Sessão fixture exportada para ${destino}`);
+}
+
+function normalizarCommits(valor: string | undefined): number | undefined {
+  if (!valor) {
+    return undefined;
+  }
+
+  const commits = Number(valor);
+
+  if (!Number.isInteger(commits) || commits <= 0) {
+    throw new Error(`Valor inválido para --commits: ${valor}`);
+  }
+
+  return commits;
+}
+
+async function exportarRepositorio(
+  caminhoRepo: string,
+  caminhoExport: string,
+  valores: ValoresCli,
+): Promise<void> {
+  const repoRoot = await resolverGitRoot(caminhoRepo);
+  const commits = normalizarCommits(valores.commits);
+  const passos = await extrairPassosDeCommits(repoRoot, {
+    commits,
+    desde: valores.desde,
+  });
+  const sessao = await montarSessao(repoRoot, passos, {
+    tipo: 'commits',
+    ref: 'HEAD',
+    base: valores.desde ?? `HEAD~${commits ?? 10}`,
+  });
+  const destino = resolve(process.cwd(), caminhoExport);
+
+  await mkdir(dirname(destino), { recursive: true });
+  await writeFile(destino, `${JSON.stringify(sessao, null, 2)}\n`, 'utf8');
+  console.log(`Sessão exportada: ${passos.length} passos → ${destino}`);
 }
 
 async function iniciarFixture(valores: ValoresCli): Promise<void> {
@@ -108,6 +149,7 @@ async function main(args: string[]): Promise<number> {
         'sem-ia': { type: 'boolean' },
         provider: { type: 'string' },
         commits: { type: 'string' },
+        desde: { type: 'string' },
         export: { type: 'string' },
       },
     });
@@ -132,13 +174,18 @@ async function main(args: string[]): Promise<number> {
 
   try {
     if (valores.export) {
-      if (!modoFixture) {
-        console.error('Erro: --export nesta fase só funciona com --fixture.');
+      if (modoFixture) {
+        await exportarFixture(valores.export);
+        return 0;
+      }
+
+      if (!comando) {
+        console.error('Erro: informe o caminho do repositório para usar --export.');
         console.error(USO);
         return 2;
       }
 
-      await exportarFixture(valores.export);
+      await exportarRepositorio(comando, valores.export, valores);
       return 0;
     }
 
@@ -148,7 +195,7 @@ async function main(args: string[]): Promise<number> {
     }
 
     if (comando) {
-      console.error('O motor git chega na fase 1A. Use --fixture para a demonstração.');
+      console.error('A visualização de repositórios reais chega na fase 4. Use --export ou --fixture.');
       return 2;
     }
 
