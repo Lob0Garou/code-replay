@@ -1,7 +1,7 @@
 import { AlertCircle, ChevronsUpDown, FileWarning } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
-import { tokenizarLinhas } from '../../lib/shiki';
+import { LIMITE_HIGHLIGHT_LINHAS, tokenizarLinhas } from '../../lib/shiki';
 import { useReplayStore } from '../../state/replayStore';
 import { FileTabs } from './FileTabs';
 import { useScrollToHighlight } from './useScrollToHighlight';
@@ -16,12 +16,16 @@ type BlobResposta = {
 
 type EstadoCodigo =
   | { tipo: 'carregando' }
-  | { tipo: 'pronto'; conteudo: string; tokens: TokenLinha[][] }
+  | { tipo: 'pronto'; conteudo: string; tokens: TokenLinha[][]; highlightDesativado: boolean }
   | { tipo: 'binario'; bytes: number }
   | { tipo: 'nao-encontrado' }
   | { tipo: 'erro'; mensagem: string };
 
 type Segmento = { tipo: 'codigo' | 'gap'; inicio: number; fim: number };
+
+// Tokens já calculados por passo:arquivo — revisitar (prev/next/reiniciar/auto-play)
+// não paga a tokenização de novo.
+const tokenCache = new Map<string, TokenLinha[][]>();
 
 // Modo foco: quantas linhas de contexto ao redor de cada trecho alterado, e a
 // "ponte" mínima — buracos menores que isso não valem colapsar, ficam visíveis.
@@ -223,7 +227,7 @@ function TokenSpan({ token }: { token: TokenLinha }) {
   return <span style={{ color: token.color, backgroundColor: token.bgColor }}>{token.content}</span>;
 }
 
-function LinhaCodigo({
+const LinhaCodigo = memo(function LinhaCodigo({
   numeroLinha,
   tokens,
   textoLinha,
@@ -264,7 +268,7 @@ function LinhaCodigo({
       </div>
     </div>
   );
-}
+});
 
 function BotaoGap({
   linhas,
@@ -329,10 +333,21 @@ export function CodeViewer() {
           return;
         }
 
-        const tokens = await tokenizarLinhas(blob.conteudo, arquivoSelecionado.linguagem);
+        const totalLinhas = blob.conteudo.split('\n').length;
+        const highlightDesativado = totalLinhas > LIMITE_HIGHLIGHT_LINHAS;
+        const chave = chaveBlob(passoSelecionado, arquivoSelecionado);
+        let tokens = tokenCache.get(chave);
+
+        if (!tokens) {
+          // Arquivo gigante: pular o highlight síncrono (trava a thread) e ir de texto puro.
+          tokens = highlightDesativado
+            ? []
+            : await tokenizarLinhas(blob.conteudo, arquivoSelecionado.linguagem);
+          tokenCache.set(chave, tokens);
+        }
 
         if (!cancelado) {
-          setEstadoCodigo({ tipo: 'pronto', conteudo: blob.conteudo, tokens });
+          setEstadoCodigo({ tipo: 'pronto', conteudo: blob.conteudo, tokens, highlightDesativado });
         }
       } catch (error) {
         if (cancelado) {
@@ -482,6 +497,12 @@ export function CodeViewer() {
                     arquivo.status === 'D' ? 'opacity-55 grayscale' : ''
                   }`}
                 >
+                  {estadoCodigo.highlightDesativado ? (
+                    <div className="mx-4 mb-2 rounded border border-amber-300/20 bg-amber-300/[0.06] px-3 py-1.5 text-xs text-amber-100/90">
+                      Arquivo grande ({total.toLocaleString('pt-BR')} linhas) — destaque de sintaxe
+                      desativado para manter o replay fluido.
+                    </div>
+                  ) : null}
                   {segmentos.map((segmento) => {
                     const expandido = segmento.tipo === 'codigo' || gapsAbertos.has(segmento.inicio);
 

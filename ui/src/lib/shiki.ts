@@ -5,6 +5,10 @@ import type { BundledLanguage, Highlighter, ThemedToken } from 'shiki';
 const TEMA = 'github-dark-default';
 const LINGUAGEM_TEXTO = 'text';
 
+// Acima disso o highlight (síncrono) trava a thread — ex.: package-lock.json com
+// milhares de linhas. Arquivos maiores são renderizados em texto puro.
+export const LIMITE_HIGHLIGHT_LINHAS = 1500;
+
 export type TokenLinha = ThemedToken;
 
 let highlighterPromise: Promise<Highlighter> | null = null;
