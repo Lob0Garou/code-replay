@@ -275,6 +275,13 @@ export async function executarComandoRecordOuSessions(args: string[]): Promise<n
     return 2;
   } catch (error) {
     const mensagem = error instanceof Error ? error.message : String(error);
+
+    if (mensagem.includes('Nenhuma sessão ativa para receber nota')) {
+      console.error('Erro: nenhuma sessão ativa para receber nota.');
+      console.error('Dica: inicie uma sessão com `replay record start [caminho]`.');
+      return 2;
+    }
+
     console.error(`Erro: ${mensagem}`);
     return 2;
   }

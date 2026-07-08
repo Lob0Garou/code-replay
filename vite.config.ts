@@ -7,6 +7,8 @@ export default defineConfig({
   build: {
     outDir: '../dist/ui',
     emptyOutDir: true,
+    // Shiki concentra a maior parte do bundle; os idiomas são carregados sob demanda no runtime.
+    chunkSizeWarningLimit: 1200,
   },
   server: {
     proxy: {

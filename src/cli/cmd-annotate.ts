@@ -91,10 +91,25 @@ export async function executarAnnotate(args: string[]): Promise<number> {
 
     return 0;
   } catch (error) {
+    if (erroComCodigo(error, 'ENOENT')) {
+      console.error(`Erro: arquivo de sessão não encontrado: ${arquivoSessao}`);
+      console.error('Dica: gere um arquivo com `replay <caminho> --export sessao.json`.');
+      return 2;
+    }
+
     const mensagem = error instanceof Error ? error.message : String(error);
     console.error(`Erro: arquivo de sessão inválido ou indisponível - ${mensagem}`);
     return 2;
   }
+}
+
+function erroComCodigo(error: unknown, codigo: string): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === codigo,
+  );
 }
 
 function normalizarLimite(valor: string | undefined): number | undefined | null {

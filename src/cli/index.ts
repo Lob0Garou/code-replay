@@ -19,30 +19,49 @@ import { startServer } from '../server/start.ts';
 import type { OpcoesServirRepositorio } from './serve.ts';
 
 const USO = `Uso:
-  replay --fixture [--port 4517] [--no-open]
-  replay demo [--port 4517] [--no-open]
-  replay <caminho> [--port 4517] [--no-open] [--sem-ia] [--provider codex|claude|none] [--sessao <id|ultima>] [--commits N] [--desde ref]
-  replay --fixture --export arquivo.json
-  replay <caminho> --export arquivo.json [--commits N] [--desde ref] [--sem-ia] [--no-open]
-  replay <caminho> --export arquivo.json --sessao <id|ultima>
-  replay record start [caminho]
-  replay record note "texto" [caminho]
-  replay record stop [caminho]
-  replay sessions list [caminho]
-  replay sessions clean [caminho] [--id sessionId]
-  replay annotate <arquivo-session.json> [--provider codex|claude|none] [--limit N]
+  Replay
+    replay <caminho> [--port 4517] [--no-open] [--sem-ia] [--provider codex|claude|none] [--commits N] [--desde ref]
+      Serve um replay dos commits do repositório.
+    replay <caminho> [--port 4517] [--no-open] [--provider codex|claude|none] [--sessao <id|ultima>]
+      Serve uma gravação feita pelo gravador.
+    replay --fixture [--port 4517] [--no-open]
+      Serve a sessão demo embutida.
+    replay demo [--port 4517] [--no-open]
+      Atalho para a sessão demo embutida.
+
+  Gravador
+    replay record start [caminho]
+      Inicia uma sessão de gravação por shadow-commits.
+    replay record note "texto" [caminho]
+      Registra uma nota para a sessão ativa.
+    replay record stop [caminho]
+      Finaliza o estado órfão de uma sessão ativa que já parou.
+
+  Utilitários
+    replay <caminho> --export arquivo.json [--commits N] [--desde ref] [--sem-ia] [--no-open]
+      Exporta commits para session.json sem servir.
+    replay <caminho> --export arquivo.json --sessao <id|ultima>
+      Exporta uma gravação para session.json sem servir.
+    replay --fixture --export arquivo.json
+      Exporta a sessão demo embutida.
+    replay sessions list [caminho]
+      Lista sessões gravadas no repositório.
+    replay sessions clean [caminho] [--id sessionId]
+      Remove sessões gravadas encerradas ou uma sessão específica.
+    replay annotate <arquivo-session.json> [--provider codex|claude|none] [--limit N] [--cache-dir <dir>]
+      Anota uma sessão exportada e regrava o arquivo.
 
 Opções:
-  --fixture          Usa a sessão demo local
-  --port <n>        Porta preferida do servidor local
-  --no-open         Não abre o navegador automaticamente
-  --sem-ia          Usa anotação mecânica local, sem chamar provider externo
-  --provider <nome> Provider de anotação em segundo plano: codex, claude ou none
-  --commits <n>     Quantidade de commits recentes para servir/exportar
-  --desde <ref>     Usa commits em <ref>..HEAD
-  --sessao <id>     Usa uma sessão shadow por id ou "ultima"
+  --fixture           Usa a sessão demo local
+  --port <n>         Porta preferida do servidor local
+  --no-open          Não abre o navegador automaticamente
+  --sem-ia           Usa anotação mecânica local, sem chamar provider externo
+  --provider <nome>  Provider de anotação em segundo plano: codex, claude ou none
+  --commits <n>      Quantidade de commits recentes para servir/exportar
+  --desde <ref>      Usa commits em <ref>..HEAD
+  --sessao <id>      Usa uma sessão shadow por id ou "ultima"
   --export <arquivo> Exporta a sessão e encerra
-  --help            Mostra esta ajuda`;
+  --help             Mostra esta ajuda`;
 
 interface ValoresCli {
   fixture?: boolean;
@@ -118,6 +137,39 @@ function normalizarProvider(valores: ValoresCli): OpcoesServirRepositorio['provi
   }
 
   return null;
+}
+
+function linhasErroAmigavel(mensagem: string): string[] {
+  if (mensagem.includes('Diretório não é um repositório git')) {
+    return [
+      `Erro: ${mensagem}`,
+      'Dica: rode dentro de um repositório git ou use `replay --fixture` para abrir a demo.',
+    ];
+  }
+
+  if (mensagem.includes('does not have any commits yet')) {
+    return [
+      'Erro: este repositório ainda não tem nenhum commit para montar o replay.',
+      'Dica: faça pelo menos um commit ou use `replay --fixture` para abrir a demo.',
+    ];
+  }
+
+  if (mensagem.includes('spawn EPERM')) {
+    return [
+      'Erro: o Git não pôde ser executado neste ambiente (spawn EPERM).',
+      'Dica: verifique permissões, antivírus ou execute novamente fora do sandbox.',
+    ];
+  }
+
+  return [`Erro: ${mensagem}`];
+}
+
+function imprimirErroAmigavel(error: unknown): void {
+  const mensagem = error instanceof Error ? error.message : String(error);
+
+  for (const linha of linhasErroAmigavel(mensagem)) {
+    console.error(linha);
+  }
 }
 
 async function exportarRepositorio(
@@ -265,8 +317,7 @@ export async function main(args: string[]): Promise<number> {
     console.log(USO);
     return 0;
   } catch (error) {
-    const mensagem = error instanceof Error ? error.message : String(error);
-    console.error(`Erro: ${mensagem}`);
+    imprimirErroAmigavel(error);
     return 2;
   }
 }
