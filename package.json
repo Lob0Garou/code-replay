@@ -11,6 +11,7 @@
     "dev:ui": "vite",
     "dev:server": "tsx watch src/server/index.ts",
     "build": "tsc -p tsconfig.node.json && vite build",
+    "demo": "node bin/replay.js --fixture --no-open --port 4600",
     "test": "node --test src/__tests__/*.test.ts",
     "lint": "eslint ."
   },

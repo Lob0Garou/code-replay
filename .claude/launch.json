@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "replay-fixture",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["bin/replay.js", "--fixture", "--no-open", "--port", "4600"],
+      "port": 4600
+    }
+  ]
+}
