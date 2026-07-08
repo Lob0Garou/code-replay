@@ -8,6 +8,7 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 
 interface GitOptions {
   maxBuffer?: number;
+  env?: Record<string, string>;
 }
 
 interface GitError extends Error {
@@ -25,11 +26,16 @@ function gitArgs(args: string[]): string[] {
   return [...GIT_CONFIG_ARGS, ...args];
 }
 
-async function existeRepositorioGit(repoRoot: string): Promise<boolean> {
+function ambienteGit(opts: GitOptions): NodeJS.ProcessEnv {
+  return opts.env ? { ...process.env, ...opts.env } : process.env;
+}
+
+async function existeRepositorioGit(repoRoot: string, opts: GitOptions = {}): Promise<boolean> {
   try {
     await execFileAsync('git', gitArgs(['rev-parse', '--git-dir']), {
       cwd: repoRoot,
       encoding: 'utf8',
+      env: ambienteGit(opts),
       maxBuffer: MAX_BUFFER,
     });
     return true;
@@ -46,7 +52,12 @@ function stderrComoTexto(error: GitError): string {
   return (error.stderr ?? error.message).toString().trim();
 }
 
-async function erroGit(repoRoot: string, args: string[], error: unknown): Promise<never> {
+async function erroGit(
+  repoRoot: string,
+  args: string[],
+  error: unknown,
+  opts: GitOptions = {},
+): Promise<never> {
   const gitError = error as GitError;
   const comando = ['git', ...args].join(' ');
   const podeNaoSerRepo = args[0] !== 'init';
@@ -54,7 +65,7 @@ async function erroGit(repoRoot: string, args: string[], error: unknown): Promis
   if (
     podeNaoSerRepo &&
     typeof gitError.code !== 'string' &&
-    !(await existeRepositorioGit(repoRoot))
+    !(await existeRepositorioGit(repoRoot, opts))
   ) {
     throw new Error(`Diretório não é um repositório git: ${resolve(repoRoot)}`);
   }
@@ -72,6 +83,7 @@ export async function runGit(
     const promessa = execFileAsync('git', gitArgs(args), {
       cwd: repoRoot,
       encoding: 'utf8',
+      env: ambienteGit(opts),
       maxBuffer: opts.maxBuffer ?? MAX_BUFFER,
     });
 
@@ -85,7 +97,7 @@ export async function runGit(
       stderr: stderr.toString(),
     };
   } catch (error) {
-    return erroGit(repoRoot, args, error);
+    return erroGit(repoRoot, args, error, opts);
   }
 }
 
@@ -98,6 +110,7 @@ export async function runGitBuffer(
     const promessa = execFileAsync('git', gitArgs(args), {
       cwd: repoRoot,
       encoding: 'buffer',
+      env: ambienteGit(opts),
       maxBuffer: opts.maxBuffer ?? MAX_BUFFER,
     });
 
@@ -110,7 +123,7 @@ export async function runGitBuffer(
       stderr: Buffer.isBuffer(stderr) ? stderr : Buffer.from(stderr),
     };
   } catch (error) {
-    return erroGit(repoRoot, args, error);
+    return erroGit(repoRoot, args, error, opts);
   }
 }
 

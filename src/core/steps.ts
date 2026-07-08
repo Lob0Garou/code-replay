@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { GERADOR } from '../shared/constants.ts';
 import { SCHEMA_VERSION } from '../shared/session-schema.ts';
 import type { Passo, Sessao } from '../shared/session-schema.ts';
+import { lerMetaSessao, lerNotas } from '../recorder/session-state.ts';
 import { parseDiffArquivos, resumirNumstat } from './diff-parser.ts';
 import { runGit } from './git.ts';
 
@@ -16,6 +17,12 @@ interface CommitInfo {
   autor: string;
   quando: string;
   mensagem: string;
+}
+
+interface OpcoesMontarPasso {
+  tipo?: Passo['tipo'];
+  autor?: string;
+  mensagem?: string | null;
 }
 
 const FORMATO_LOG = '%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e';
@@ -101,6 +108,7 @@ async function montarPasso(
   commit: CommitInfo,
   indice: number,
   base: string,
+  opcoes: OpcoesMontarPasso = {},
 ): Promise<Passo> {
   const [diff, nameStatus, numstat] = await Promise.all([
     runGit(repoRoot, ['diff', '--find-renames', '--unified=3', base, commit.sha]),
@@ -111,14 +119,32 @@ async function montarPasso(
   return {
     id: commit.sha,
     indice,
-    tipo: 'commit',
-    autor: commit.autor,
+    tipo: opcoes.tipo ?? 'commit',
+    autor: opcoes.autor ?? commit.autor,
     quando: commit.quando,
-    mensagem: commit.mensagem,
+    mensagem: 'mensagem' in opcoes ? opcoes.mensagem ?? null : commit.mensagem,
     stats: resumirNumstat(numstat.stdout),
     arquivos: parseDiffArquivos(diff.stdout, nameStatus.stdout, numstat.stdout),
     anotacao: null,
   };
+}
+
+function escolherNota(
+  notas: Array<{ ts: string; texto: string }>,
+  inicioExclusivo: number | null,
+  fimInclusivo: number,
+): string | null {
+  const candidatas = notas.filter((nota) => {
+    const ts = Date.parse(nota.ts);
+
+    if (Number.isNaN(ts)) {
+      return false;
+    }
+
+    return ts <= fimInclusivo && (inicioExclusivo === null || ts > inicioExclusivo);
+  });
+
+  return candidatas.at(-1)?.texto ?? null;
 }
 
 export async function extrairPassosDeCommits(
@@ -132,6 +158,45 @@ export async function extrairPassosDeCommits(
   for (const [indice, commit] of commits.entries()) {
     const base = await primeiroParentOuEmptyTree(repoRoot, commit.sha, emptyTreeSha);
     passos.push(await montarPasso(repoRoot, commit, indice, base));
+  }
+
+  return passos;
+}
+
+export async function extrairPassosDeShadow(
+  repoRoot: string,
+  sessionId: string,
+): Promise<Passo[]> {
+  const meta = await lerMetaSessao(repoRoot, sessionId);
+  const ref = `refs/replay/${sessionId}`;
+  const { stdout } = await runGit(repoRoot, [
+    'log',
+    '--reverse',
+    `--format=${FORMATO_LOG}`,
+    `${meta.baseSha}..${ref}`,
+  ]);
+  const commits = parseCommits(stdout);
+  const notas = (await lerNotas(repoRoot, sessionId)).sort(
+    (a, b) => Date.parse(a.ts) - Date.parse(b.ts),
+  );
+  const passos: Passo[] = [];
+  let base = meta.baseSha;
+  let tempoAnterior: number | null = null;
+
+  for (const [indice, commit] of commits.entries()) {
+    const tempoAtual = Date.parse(commit.quando);
+    const mensagem = escolherNota(notas, tempoAnterior, tempoAtual);
+
+    passos.push(
+      await montarPasso(repoRoot, commit, indice, base, {
+        tipo: 'snapshot',
+        autor: 'gravador',
+        mensagem,
+      }),
+    );
+
+    base = commit.sha;
+    tempoAnterior = tempoAtual;
   }
 
   return passos;

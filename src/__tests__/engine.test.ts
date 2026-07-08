@@ -10,7 +10,9 @@ import { extrairPassosDeCommits, montarSessao } from '../core/steps.ts';
 import { sessionSchema } from '../shared/session-schema.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const tmpRoot = resolve(repoRoot, 'test/.tmp');
+// Subdiretório exclusivo: arquivos de teste rodam em paralelo e cada um
+// limpa apenas a própria árvore (apagar test/.tmp inteiro cria corrida).
+const tmpRoot = resolve(repoRoot, 'test/.tmp/engine');
 const fixtureRepo = resolve(tmpRoot, 'engine-repo');
 
 async function removerTmp(): Promise<void> {

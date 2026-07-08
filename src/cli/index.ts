@@ -2,6 +2,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import {
+  executarComandoRecordOuSessions,
+  montarSessaoShadowParaExport,
+} from './cmd-record.ts';
 import { resolverGitRoot } from '../core/git.ts';
 import { extrairPassosDeCommits, montarSessao } from '../core/steps.ts';
 import { DEFAULT_PORT } from '../shared/constants.ts';
@@ -16,6 +20,12 @@ const USO = `Uso:
   replay demo [--port 4517] [--no-open]
   replay --fixture --export arquivo.json
   replay <caminho> --export arquivo.json [--commits N] [--desde ref] [--sem-ia] [--no-open]
+  replay <caminho> --export arquivo.json --sessao <id|ultima>
+  replay record start [caminho]
+  replay record note "texto" [caminho]
+  replay record stop [caminho]
+  replay sessions list [caminho]
+  replay sessions clean [caminho] [--id sessionId]
   replay <caminho>
 
 Opções:
@@ -26,6 +36,7 @@ Opções:
   --provider <nome> Aceito nesta fase, ainda sem efeito
   --commits <n>     Quantidade de commits recentes para exportar
   --desde <ref>     Exporta commits em <ref>..HEAD
+  --sessao <id>     Exporta uma sessão shadow por id ou "ultima"
   --export <arquivo> Exporta a sessão e encerra
   --help            Mostra esta ajuda`;
 
@@ -38,6 +49,7 @@ interface ValoresCli {
   provider?: string;
   commits?: string;
   desde?: string;
+  sessao?: string;
   export?: string;
 }
 
@@ -103,6 +115,17 @@ async function exportarRepositorio(
   valores: ValoresCli,
 ): Promise<void> {
   const repoRoot = await resolverGitRoot(caminhoRepo);
+  const destino = resolve(process.cwd(), caminhoExport);
+
+  if (valores.sessao) {
+    const shadow = await montarSessaoShadowParaExport(repoRoot, valores.sessao);
+
+    await mkdir(dirname(destino), { recursive: true });
+    await writeFile(destino, `${JSON.stringify(shadow.sessao, null, 2)}\n`, 'utf8');
+    console.log(`Sessão shadow exportada: ${shadow.passos} passos → ${destino}`);
+    return;
+  }
+
   const commits = normalizarCommits(valores.commits);
   const passos = await extrairPassosDeCommits(repoRoot, {
     commits,
@@ -113,7 +136,6 @@ async function exportarRepositorio(
     ref: 'HEAD',
     base: valores.desde ?? `HEAD~${commits ?? 10}`,
   });
-  const destino = resolve(process.cwd(), caminhoExport);
 
   await mkdir(dirname(destino), { recursive: true });
   await writeFile(destino, `${JSON.stringify(sessao, null, 2)}\n`, 'utf8');
@@ -135,6 +157,10 @@ async function iniciarFixture(valores: ValoresCli): Promise<void> {
 }
 
 async function main(args: string[]): Promise<number> {
+  if (args[0] === 'record' || args[0] === 'sessions') {
+    return executarComandoRecordOuSessions(args);
+  }
+
   let parsed: ReturnType<typeof parseArgs>;
 
   try {
@@ -150,6 +176,7 @@ async function main(args: string[]): Promise<number> {
         provider: { type: 'string' },
         commits: { type: 'string' },
         desde: { type: 'string' },
+        sessao: { type: 'string' },
         export: { type: 'string' },
       },
     });
