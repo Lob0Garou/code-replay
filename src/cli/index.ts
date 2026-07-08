@@ -26,6 +26,7 @@ const USO = `Uso:
   replay record stop [caminho]
   replay sessions list [caminho]
   replay sessions clean [caminho] [--id sessionId]
+  replay annotate <arquivo-session.json> [--provider codex|claude|none] [--limit N]
   replay <caminho>
 
 Opções:
@@ -159,6 +160,12 @@ async function iniciarFixture(valores: ValoresCli): Promise<void> {
 async function main(args: string[]): Promise<number> {
   if (args[0] === 'record' || args[0] === 'sessions') {
     return executarComandoRecordOuSessions(args);
+  }
+
+  // Fase 3 annotator: isola flags do comando novo do roteador legado.
+  if (args[0] === 'annotate') {
+    const { executarAnnotate } = await import('./cmd-annotate.ts');
+    return executarAnnotate(args.slice(1));
   }
 
   let parsed: ReturnType<typeof parseArgs>;
