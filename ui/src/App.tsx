@@ -1,0 +1,237 @@
+import { AlertTriangle, Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+
+import { CodeViewer } from './components/CodePane/CodeViewer';
+import { AffectedFilesList } from './components/Review/AffectedFilesList';
+import { CurrentCommitPanel } from './components/Review/CurrentCommitPanel';
+import { ManualReviewControls } from './components/Review/ManualReviewControls';
+import { ReviewHeader } from './components/Review/ReviewHeader';
+import { TimelineDrawer } from './components/Review/TimelineDrawer';
+import { useReplayStore } from './state/replayStore';
+
+import type { Anotacao, Sessao } from '../../src/shared/session-schema.ts';
+import type { ReactNode } from 'react';
+
+type EstadoSessao =
+  | { tipo: 'carregando' }
+  | { tipo: 'erro'; mensagem: string }
+  | { tipo: 'pronto' };
+
+type EventoAnotacao = {
+  passoId: string;
+  anotacao: Anotacao;
+};
+
+function isRegistro(valor: unknown): valor is Record<string, unknown> {
+  return typeof valor === 'object' && valor !== null;
+}
+
+function lerEventoAnotacao(data: string): EventoAnotacao | null {
+  try {
+    const valor: unknown = JSON.parse(data);
+
+    if (
+      isRegistro(valor) &&
+      typeof valor.passoId === 'string' &&
+      isRegistro(valor.anotacao)
+    ) {
+      return {
+        passoId: valor.passoId,
+        anotacao: valor.anotacao as Anotacao,
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function digitandoEmCampo(alvo: EventTarget | null): boolean {
+  if (!(alvo instanceof HTMLElement)) {
+    return false;
+  }
+
+  const tag = alvo.tagName.toLowerCase();
+
+  return alvo.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
+}
+
+export function App() {
+  const [estadoSessao, setEstadoSessao] = useState<EstadoSessao>({ tipo: 'carregando' });
+  const [timelineAberta, setTimelineAberta] = useState(false);
+  const sessao = useReplayStore((estado) => estado.sessao);
+  const status = useReplayStore((estado) => estado.status);
+  const passoAtual = useReplayStore((estado) => estado.passoAtual);
+  const arquivoAtivo = useReplayStore((estado) => estado.arquivoAtivo);
+  const definirSessao = useReplayStore((estado) => estado.definirSessao);
+  const aplicarAnotacao = useReplayStore((estado) => estado.aplicarAnotacao);
+  const setArquivoAtivo = useReplayStore((estado) => estado.setArquivoAtivo);
+  const next = useReplayStore((estado) => estado.next);
+  const prev = useReplayStore((estado) => estado.prev);
+  const reiniciar = useReplayStore((estado) => estado.reiniciar);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function carregarSessao() {
+      try {
+        const resposta = await fetch('/api/session', { signal: controller.signal });
+
+        if (!resposta.ok) {
+          throw new Error(`HTTP ${resposta.status}`);
+        }
+
+        const sessaoCarregada = (await resposta.json()) as Sessao;
+        definirSessao(sessaoCarregada);
+        setEstadoSessao({ tipo: 'pronto' });
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        const mensagem = error instanceof Error ? error.message : 'Erro desconhecido';
+        setEstadoSessao({ tipo: 'erro', mensagem });
+      }
+    }
+
+    void carregarSessao();
+
+    return () => {
+      controller.abort();
+    };
+  }, [definirSessao]);
+
+  useEffect(() => {
+    const eventos = new EventSource('/api/events');
+
+    function aoReceberAnotacao(evento: MessageEvent<string>) {
+      const dados = lerEventoAnotacao(evento.data);
+
+      if (dados) {
+        aplicarAnotacao(dados.passoId, dados.anotacao);
+      }
+    }
+
+    eventos.addEventListener('annotation-ready', aoReceberAnotacao);
+
+    return () => {
+      eventos.removeEventListener('annotation-ready', aoReceberAnotacao);
+      eventos.close();
+    };
+  }, [aplicarAnotacao]);
+
+  useEffect(() => {
+    function aoPressionar(evento: KeyboardEvent) {
+      if (digitandoEmCampo(evento.target)) {
+        return;
+      }
+
+      if (evento.key === ' ') {
+        evento.preventDefault();
+        next();
+        return;
+      }
+
+      if (evento.key === 'ArrowLeft') {
+        evento.preventDefault();
+        prev();
+        return;
+      }
+
+      if (evento.key === 'ArrowRight') {
+        evento.preventDefault();
+        next();
+        return;
+      }
+
+      if (evento.key.toLowerCase() === 'r') {
+        evento.preventDefault();
+        reiniciar();
+        return;
+      }
+
+    }
+
+    window.addEventListener('keydown', aoPressionar);
+
+    return () => {
+      window.removeEventListener('keydown', aoPressionar);
+    };
+  }, [next, prev, reiniciar]);
+
+  if (estadoSessao.tipo === 'carregando') {
+    return (
+      <EstadoTela
+        titulo="Carregando sessão"
+        texto="Buscando os passos e preparando o replay."
+        icone={<Loader2 className="h-5 w-5 animate-spin text-cyan-200" />}
+      />
+    );
+  }
+
+  if (estadoSessao.tipo === 'erro') {
+    return (
+      <EstadoTela
+        titulo="Não foi possível carregar"
+        texto={estadoSessao.mensagem}
+        icone={<AlertTriangle className="h-5 w-5 text-rose-300" />}
+      />
+    );
+  }
+
+  const passo = sessao?.passos[passoAtual] ?? null;
+
+  return (
+    <main className="flex min-h-screen flex-col bg-[#080c13] text-slate-100">
+      <ReviewHeader sessao={sessao} status={status} passoAtual={passoAtual} />
+
+      <section className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4">
+          {passo ? (
+            <>
+              <CurrentCommitPanel passo={passo} />
+              <AffectedFilesList
+                arquivos={passo.arquivos}
+                ativo={arquivoAtivo}
+                onSelecionar={setArquivoAtivo}
+              />
+              <div className="min-h-[46vh]">
+                <CodeViewer mostrarArquivos={false} />
+              </div>
+            </>
+          ) : (
+            <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5 text-sm text-slate-300">
+              Nenhum commit disponível para revisar.
+            </div>
+          )}
+        </div>
+      </section>
+
+      <TimelineDrawer aberto={timelineAberta} onFechar={() => setTimelineAberta(false)} />
+      <ManualReviewControls onAbrirTimeline={() => setTimelineAberta(true)} />
+    </main>
+  );
+}
+
+function EstadoTela({
+  titulo,
+  texto,
+  icone,
+}: {
+  titulo: string;
+  texto: string;
+  icone: ReactNode;
+}) {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#080c13] px-6 text-slate-100">
+      <div className="max-w-md rounded-lg border border-white/10 bg-white/[0.035] p-6 text-center shadow-2xl shadow-black/25">
+        <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-white/[0.05]">
+          {icone}
+        </div>
+        <h1 className="mt-4 text-2xl font-semibold tracking-normal text-white">{titulo}</h1>
+        <p className="mt-3 text-sm leading-6 text-slate-400">{texto}</p>
+      </div>
+    </main>
+  );
+}

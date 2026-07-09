@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { after, test } from 'node:test';
+
+import { runGit } from '../core/git.ts';
+import { carregarFixture } from '../cli/index.ts';
+import { servirRepositorio } from '../cli/serve.ts';
+import { sessionSchema } from '../shared/session-schema.ts';
+import type { Sessao } from '../shared/session-schema.ts';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const tmpRoot = resolve(repoRoot, 'test/.tmp/integration');
+const fixtureRepo = resolve(tmpRoot, 'repo');
+
+let servidor: Awaited<ReturnType<typeof servirRepositorio>> | null = null;
+
+async function removerTmp(): Promise<void> {
+  try {
+    await rm(tmpRoot, { recursive: true, force: true });
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === 'EBUSY'
+    ) {
+      return;
+    }
+
+    throw error;
+  }
+}
+
+async function commit(mensagem: string): Promise<void> {
+  await runGit(fixtureRepo, ['add', '.']);
+  await runGit(fixtureRepo, [
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-m',
+    mensagem,
+  ]);
+}
+
+async function criarRepoComTresCommits(): Promise<void> {
+  await removerTmp();
+  await mkdir(fixtureRepo, { recursive: true });
+  await runGit(fixtureRepo, ['init', '-b', 'main']);
+
+  await writeFile(resolve(fixtureRepo, 'historia.txt'), 'inicio\n', 'utf8');
+  await commit('adiciona historia');
+
+  await writeFile(resolve(fixtureRepo, 'historia.txt'), 'inicio\nmeio\n', 'utf8');
+  await commit('expande historia');
+
+  await writeFile(resolve(fixtureRepo, 'resumo.md'), '# Resumo\n\nfim\n', 'utf8');
+  await commit('adiciona resumo');
+}
+
+async function carregarSessao(url: string): Promise<Sessao> {
+  const resposta = await fetch(`${url}/api/session`);
+  const body = await resposta.json();
+
+  assert.equal(resposta.status, 200);
+  return sessionSchema.parse(body);
+}
+
+async function aguardarAnotacoes(url: string): Promise<Sessao> {
+  const limite = Date.now() + 5000;
+
+  while (Date.now() < limite) {
+    const sessao = await carregarSessao(url);
+
+    if (sessao.passos.every((passo) => passo.anotacao !== null)) {
+      return sessao;
+    }
+
+    await new Promise((resolvePoll) => {
+      setTimeout(resolvePoll, 50);
+    });
+  }
+
+  assert.fail('anotacoes nao ficaram prontas em ate 5s');
+}
+
+after(async () => {
+  if (servidor) {
+    await servidor.encerrar();
+  }
+
+  await removerTmp();
+});
+
+test('servirRepositorio monta sessao real, serve blobs git e atualiza anotacoes em segundo plano', async () => {
+  await criarRepoComTresCommits();
+
+  servidor = await servirRepositorio({
+    caminho: fixtureRepo,
+    porta: 0,
+    abrirNavegador: false,
+    provider: 'none',
+  });
+
+  const sessaoInicial = await carregarSessao(servidor.url);
+
+  assert.equal(sessaoInicial.passos.length, 3);
+
+  const passoDois = sessaoInicial.passos[1];
+  assert.ok(passoDois);
+
+  const params = new URLSearchParams({
+    step: passoDois.id,
+    path: 'historia.txt',
+  });
+  const respostaBlob = await fetch(`${servidor.url}/api/blob?${params.toString()}`);
+  const blob = (await respostaBlob.json()) as { conteudo?: string; binario?: boolean };
+
+  assert.equal(respostaBlob.status, 200);
+  assert.equal(blob.binario, false);
+  assert.equal(blob.conteudo, 'inicio\nmeio\n');
+
+  const sessaoAnotada = await aguardarAnotacoes(servidor.url);
+
+  assert.equal(sessaoAnotada.passos.length, 3);
+  assert.equal(sessaoAnotada.passos.every((passo) => passo.anotacao?.provider === 'none'), true);
+});
+
+test('carregarFixture resolve fixture a partir da raiz do pacote fora do cwd', async () => {
+  const cwdAnterior = process.cwd();
+  const cwdTemporario = resolve(tmpRoot, 'cwd-fora-do-projeto');
+
+  await mkdir(cwdTemporario, { recursive: true });
+
+  try {
+    process.chdir(cwdTemporario);
+    const { sessao } = await carregarFixture();
+
+    assert.equal(sessao.passos.length, 5);
+    assert.equal(sessionSchema.safeParse(sessao).success, true);
+  } finally {
+    process.chdir(cwdAnterior);
+  }
+});
