@@ -1,5 +1,9 @@
 # Code Replay
 
+[![CI](https://github.com/Lob0Garou/code-replay/actions/workflows/ci.yml/badge.svg)](https://github.com/Lob0Garou/code-replay/actions/workflows/ci.yml)
+
+> **EN** — Code Replay is a local app that turns a git repository's change history into an auditable walkthrough: code on the left, a step-by-step narrative on the right, a clickable timeline and playback controls. It also ships a shadow-commit recorder (`replay record`) for capturing uncommitted work and an AI annotator that writes the narrative. Built for auditing AI-assisted work, explaining product evolution and demonstrating real work. Docs below are in Brazilian Portuguese; the CLI runs anywhere Node 24+ and git are available.
+
 Code Replay é um app local que transforma a história de mudanças de um repositório git em um walkthrough auditável: código à esquerda, narrativa passo a passo em português brasileiro à direita, timeline clicável e controles de reprodução. Ele foi feito para revisar decisões técnicas, explicar evolução de produto e demonstrar trabalho real sem depender de um ambiente remoto.
 
 O foco não é substituir `git log` ou review de PR. O foco é criar uma leitura guiada para auditoria e aprendizado: o dono do projeto consegue mostrar o que mudou, por que mudou, onde o risco ficou concentrado e como cada etapa se conecta ao resultado final.
