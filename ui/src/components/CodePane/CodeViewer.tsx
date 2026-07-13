@@ -291,7 +291,11 @@ function BotaoGap({
   );
 }
 
-export function CodeViewer() {
+type CodeViewerProps = {
+  mostrarArquivos?: boolean;
+};
+
+export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
   const sessao = useReplayStore((estado) => estado.sessao);
   const passoAtual = useReplayStore((estado) => estado.passoAtual);
   const arquivoAtivo = useReplayStore((estado) => estado.arquivoAtivo);
@@ -447,7 +451,9 @@ export function CodeViewer() {
         </div>
       </header>
 
-      <FileTabs arquivos={passo.arquivos} ativo={arquivoAtivo} onSelecionar={setArquivoAtivo} />
+      {mostrarArquivos ? (
+        <FileTabs arquivos={passo.arquivos} ativo={arquivoAtivo} onSelecionar={setArquivoAtivo} />
+      ) : null}
 
       <div ref={containerRef} className="min-h-0 flex-1 overflow-auto bg-[#080c13]">
         {arquivo.status === 'D' ? (

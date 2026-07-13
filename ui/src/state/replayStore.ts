@@ -100,11 +100,10 @@ export const useReplayStore = create<ReplayStore>((set, get) => {
       limparTimer();
       set({
         sessao,
-        status: sessao.passos.length > 0 ? 'playing' : 'finished',
+        status: sessao.passos.length > 0 ? 'paused' : 'finished',
         passoAtual: 0,
         arquivoAtivo: 0,
       });
-      agendarAvanco();
     },
 
     play: () => {
@@ -190,9 +189,8 @@ export const useReplayStore = create<ReplayStore>((set, get) => {
       set({
         passoAtual: 0,
         arquivoAtivo: 0,
-        status: sessao && sessao.passos.length > 0 ? 'playing' : 'finished',
+        status: sessao && sessao.passos.length > 0 ? 'paused' : 'finished',
       });
-      agendarAvanco();
     },
 
     setVelocidade: (velocidade) => {
