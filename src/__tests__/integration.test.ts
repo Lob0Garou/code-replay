@@ -8,6 +8,8 @@ import { runGit } from '../core/git.ts';
 import { carregarFixture } from '../cli/index.ts';
 import { servirRepositorio } from '../cli/serve.ts';
 import { sessionSchema } from '../shared/session-schema.ts';
+import { guiaEstudoSchema } from '../shared/study-guide-schema.ts';
+import type { GuiaEstudo } from '../shared/study-guide-schema.ts';
 import type { Sessao } from '../shared/session-schema.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -87,6 +89,27 @@ async function aguardarAnotacoes(url: string): Promise<Sessao> {
   assert.fail('anotacoes nao ficaram prontas em ate 5s');
 }
 
+async function aguardarGuias(url: string, total: number): Promise<Record<string, GuiaEstudo>> {
+  const limite = Date.now() + 5000;
+
+  while (Date.now() < limite) {
+    const resposta = await fetch(`${url}/api/study-guides`);
+    assert.equal(resposta.status, 200);
+    const body = (await resposta.json()) as Record<string, unknown>;
+    const entradas = Object.entries(body);
+
+    if (entradas.length === total) {
+      return Object.fromEntries(
+        entradas.map(([passoId, guia]) => [passoId, guiaEstudoSchema.parse(guia)]),
+      );
+    }
+
+    await new Promise((resolvePoll) => setTimeout(resolvePoll, 50));
+  }
+
+  assert.fail('guias de estudo nao ficaram prontos em ate 5s');
+}
+
 after(async () => {
   if (servidor) {
     await servidor.encerrar();
@@ -124,9 +147,16 @@ test('servirRepositorio monta sessao real, serve blobs git e atualiza anotacoes 
   assert.equal(blob.conteudo, 'inicio\nmeio\n');
 
   const sessaoAnotada = await aguardarAnotacoes(servidor.url);
+  const guias = await aguardarGuias(servidor.url, 3);
 
   assert.equal(sessaoAnotada.passos.length, 3);
   assert.equal(sessaoAnotada.passos.every((passo) => passo.anotacao?.provider === 'none'), true);
+  assert.equal(Object.keys(guias).length, 3);
+  assert.equal(Object.values(guias).every((guia) => guia.metadados.origem === 'mecanica'), true);
+  assert.equal(
+    sessaoAnotada.passos.every((passo) => !('guiaEstudo' in passo)),
+    true,
+  );
 });
 
 test('carregarFixture resolve fixture a partir da raiz do pacote fora do cwd', async () => {

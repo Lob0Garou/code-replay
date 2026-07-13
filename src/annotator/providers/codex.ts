@@ -31,7 +31,11 @@ export class CodexAnotador implements Anotador {
   }
 }
 
-async function executarCodex(prompt: string, cwd: string | undefined, timeoutMs: number): Promise<string> {
+export async function executarCodex(
+  prompt: string,
+  cwd: string | undefined,
+  timeoutMs: number,
+): Promise<string> {
   const tmpRoot = await mkdtemp(join(tmpdir(), 'code-replay-codex-'));
   const tmpFile = join(tmpRoot, 'last-message.txt');
 

@@ -1,12 +1,15 @@
 import { create } from 'zustand';
+import { adicionarGuiaAoMapa } from '../../../src/study/presenter.ts';
 
 import type { Anotacao, Sessao } from '../../../src/shared/session-schema.ts';
+import type { GuiaEstudo } from '../../../src/shared/study-guide-schema.ts';
 
 export type ReplayStatus = 'idle' | 'playing' | 'paused' | 'finished';
 export type VelocidadeReplay = 0.5 | 1 | 2;
 
 type ReplayStore = {
   sessao: Sessao | null;
+  guiasEstudo: Record<string, GuiaEstudo>;
   status: ReplayStatus;
   passoAtual: number;
   arquivoAtivo: number;
@@ -21,6 +24,7 @@ type ReplayStore = {
   setVelocidade: (velocidade: VelocidadeReplay) => void;
   setArquivoAtivo: (indice: number) => void;
   aplicarAnotacao: (passoId: string, anotacao: Anotacao) => void;
+  aplicarGuiaEstudo: (passoId: string, guia: GuiaEstudo) => void;
 };
 
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -91,6 +95,7 @@ export const useReplayStore = create<ReplayStore>((set, get) => {
 
   return {
     sessao: null,
+    guiasEstudo: {},
     status: 'idle',
     passoAtual: 0,
     arquivoAtivo: 0,
@@ -100,6 +105,7 @@ export const useReplayStore = create<ReplayStore>((set, get) => {
       limparTimer();
       set({
         sessao,
+        guiasEstudo: {},
         status: sessao.passos.length > 0 ? 'paused' : 'finished',
         passoAtual: 0,
         arquivoAtivo: 0,
@@ -227,6 +233,12 @@ export const useReplayStore = create<ReplayStore>((set, get) => {
       if (get().status === 'playing') {
         agendarAvanco();
       }
+    },
+
+    aplicarGuiaEstudo: (passoId, guia) => {
+      set((estado) => ({
+        guiasEstudo: adicionarGuiaAoMapa(estado.guiasEstudo, passoId, guia),
+      }));
     },
   };
 });

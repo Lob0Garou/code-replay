@@ -6,8 +6,8 @@ import type { Express } from 'express';
 
 import { anotarSessao } from '../annotator/pipeline.ts';
 import { resolverCacheDir } from '../annotator/cache.ts';
-import { ClaudeAnotador } from '../annotator/providers/claude.ts';
-import { CodexAnotador } from '../annotator/providers/codex.ts';
+import { ClaudeAnotador, executarClaude } from '../annotator/providers/claude.ts';
+import { CodexAnotador, executarCodex } from '../annotator/providers/codex.ts';
 import { NoneAnotador } from '../annotator/providers/none.ts';
 import type { Anotador } from '../annotator/types.ts';
 import { GitBlobProvider } from '../core/blob.ts';
@@ -17,6 +17,9 @@ import { montarSessaoShadowParaExport } from './cmd-record.ts';
 import { broadcast, createApp } from '../server/app.ts';
 import { openBrowser } from '../server/open-browser.ts';
 import type { Sessao } from '../shared/session-schema.ts';
+import type { GuiaEstudo } from '../shared/study-guide-schema.ts';
+import { gerarGuiaEstudo } from '../study/pipeline.ts';
+import type { ExecutorEstudo, OpcoesGerarGuia } from '../study/pipeline.ts';
 
 export interface OpcoesServirRepositorio {
   caminho: string;
@@ -43,6 +46,12 @@ export async function servirRepositorio(
   const sessao = await montarSessaoRepositorio(repoRoot, opts);
   const blobs = new GitBlobProvider(repoRoot);
   const app = createApp({ sessao, blobs });
+  const guiasEstudo = new Map<string, GuiaEstudo>();
+
+  app.get('/api/study-guides', (_req, res) => {
+    res.json(Object.fromEntries(guiasEstudo));
+  });
+
   const { porta, server } = await iniciarServidor(app, opts.porta);
   const url = `http://127.0.0.1:${porta}`;
 
@@ -54,9 +63,9 @@ export async function servirRepositorio(
     openBrowser(url);
   }
 
-  void anotarEmSegundoPlano(sessao, opts.provider, log).catch((error: unknown) => {
+  void prepararAnalisesEmSegundoPlano(sessao, opts.provider, guiasEstudo, log).catch((error: unknown) => {
     const mensagem = error instanceof Error ? error.message : String(error);
-    log(`Erro na anotação em segundo plano: ${mensagem}`);
+    log(`Erro na análise em segundo plano: ${mensagem}`);
   });
 
   return {
@@ -64,6 +73,16 @@ export async function servirRepositorio(
     url,
     encerrar: criarEncerrador(server),
   };
+}
+
+async function prepararAnalisesEmSegundoPlano(
+  sessao: Sessao,
+  provider: OpcoesServirRepositorio['provider'],
+  guiasEstudo: Map<string, GuiaEstudo>,
+  log: (mensagem: string) => void,
+): Promise<void> {
+  await anotarEmSegundoPlano(sessao, provider, log);
+  await gerarGuiasEmSegundoPlano(sessao, provider, guiasEstudo, log);
 }
 
 async function montarSessaoRepositorio(
@@ -114,6 +133,52 @@ async function anotarEmSegundoPlano(
   log(
     `Anotação concluída: ${resultado.contadores.anotados} anotado(s), ${resultado.contadores.cacheHits} cache hit(s), ${resultado.contadores.falhas} falha(s).`,
   );
+}
+
+async function gerarGuiasEmSegundoPlano(
+  sessao: Sessao,
+  provider: OpcoesServirRepositorio['provider'],
+  guiasEstudo: Map<string, GuiaEstudo>,
+  log: (mensagem: string) => void,
+): Promise<void> {
+  const opcoes = criarExecutorEstudo(provider, sessao);
+
+  for (const passo of sessao.passos) {
+    const guia = await gerarGuiaEstudo(
+      {
+        passo,
+        repoNome: sessao.repo.nome,
+        branch: sessao.repo.branch,
+      },
+      opcoes,
+    );
+
+    guiasEstudo.set(passo.id, guia);
+    broadcast('study-ready', { passoId: passo.id, guia });
+  }
+
+  log(`Guias de estudo concluídos: ${guiasEstudo.size} pronto(s).`);
+}
+
+function criarExecutorEstudo(
+  provider: OpcoesServirRepositorio['provider'],
+  sessao: Sessao,
+): OpcoesGerarGuia {
+  const cwd = cwdExistente(sessao.repo.raiz);
+  let executar: ExecutorEstudo | null = null;
+
+  if (provider === 'codex') {
+    executar = (prompt) => executarCodex(prompt, cwd, 180_000);
+  }
+
+  if (provider === 'claude') {
+    executar = (prompt) => executarClaude(prompt, cwd, 180_000);
+  }
+
+  return {
+    origem: provider === 'none' ? 'mecanica' : provider,
+    executar,
+  };
 }
 
 function criarAnotador(provider: OpcoesServirRepositorio['provider'], sessao: Sessao): Anotador {

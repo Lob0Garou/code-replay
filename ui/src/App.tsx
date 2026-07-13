@@ -7,9 +7,14 @@ import { CurrentCommitPanel } from './components/Review/CurrentCommitPanel';
 import { ManualReviewControls } from './components/Review/ManualReviewControls';
 import { ReviewHeader } from './components/Review/ReviewHeader';
 import { TimelineDrawer } from './components/Review/TimelineDrawer';
+import { FileLearningPanel } from './components/Study/FileLearningPanel';
+import { ImplementationFlow } from './components/Study/ImplementationFlow';
 import { useReplayStore } from './state/replayStore';
+import { guiaEstudoSchema } from '../../src/shared/study-guide-schema.ts';
+import { montarGuiaMecanico } from '../../src/study/presenter.ts';
 
 import type { Anotacao, Sessao } from '../../src/shared/session-schema.ts';
+import type { GuiaEstudo } from '../../src/shared/study-guide-schema.ts';
 import type { ReactNode } from 'react';
 
 type EstadoSessao =
@@ -20,6 +25,11 @@ type EstadoSessao =
 type EventoAnotacao = {
   passoId: string;
   anotacao: Anotacao;
+};
+
+type EventoGuiaEstudo = {
+  passoId: string;
+  guia: GuiaEstudo;
 };
 
 function isRegistro(valor: unknown): valor is Record<string, unknown> {
@@ -47,6 +57,24 @@ function lerEventoAnotacao(data: string): EventoAnotacao | null {
   return null;
 }
 
+function lerEventoGuiaEstudo(data: string): EventoGuiaEstudo | null {
+  try {
+    const valor: unknown = JSON.parse(data);
+
+    if (isRegistro(valor) && typeof valor.passoId === 'string') {
+      const resultado = guiaEstudoSchema.safeParse(valor.guia);
+
+      if (resultado.success) {
+        return { passoId: valor.passoId, guia: resultado.data };
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
 function digitandoEmCampo(alvo: EventTarget | null): boolean {
   if (!(alvo instanceof HTMLElement)) {
     return false;
@@ -64,8 +92,10 @@ export function App() {
   const status = useReplayStore((estado) => estado.status);
   const passoAtual = useReplayStore((estado) => estado.passoAtual);
   const arquivoAtivo = useReplayStore((estado) => estado.arquivoAtivo);
+  const guiasEstudo = useReplayStore((estado) => estado.guiasEstudo);
   const definirSessao = useReplayStore((estado) => estado.definirSessao);
   const aplicarAnotacao = useReplayStore((estado) => estado.aplicarAnotacao);
+  const aplicarGuiaEstudo = useReplayStore((estado) => estado.aplicarGuiaEstudo);
   const setArquivoAtivo = useReplayStore((estado) => estado.setArquivoAtivo);
   const next = useReplayStore((estado) => estado.next);
   const prev = useReplayStore((estado) => estado.prev);
@@ -85,6 +115,7 @@ export function App() {
         const sessaoCarregada = (await resposta.json()) as Sessao;
         definirSessao(sessaoCarregada);
         setEstadoSessao({ tipo: 'pronto' });
+        void carregarGuiasIniciais();
       } catch (error) {
         if (controller.signal.aborted) {
           return;
@@ -95,12 +126,38 @@ export function App() {
       }
     }
 
+    async function carregarGuiasIniciais() {
+      try {
+        const resposta = await fetch('/api/study-guides', { signal: controller.signal });
+
+        if (!resposta.ok) {
+          return;
+        }
+
+        const guias: unknown = await resposta.json();
+
+        if (!isRegistro(guias)) {
+          return;
+        }
+
+        for (const [passoId, valor] of Object.entries(guias)) {
+          const resultado = guiaEstudoSchema.safeParse(valor);
+
+          if (resultado.success) {
+            aplicarGuiaEstudo(passoId, resultado.data);
+          }
+        }
+      } catch {
+        // O guia e opcional; o fallback mecanico preserva o replay.
+      }
+    }
+
     void carregarSessao();
 
     return () => {
       controller.abort();
     };
-  }, [definirSessao]);
+  }, [aplicarGuiaEstudo, definirSessao]);
 
   useEffect(() => {
     const eventos = new EventSource('/api/events');
@@ -113,13 +170,23 @@ export function App() {
       }
     }
 
+    function aoReceberGuia(evento: MessageEvent<string>) {
+      const dados = lerEventoGuiaEstudo(evento.data);
+
+      if (dados) {
+        aplicarGuiaEstudo(dados.passoId, dados.guia);
+      }
+    }
+
     eventos.addEventListener('annotation-ready', aoReceberAnotacao);
+    eventos.addEventListener('study-ready', aoReceberGuia);
 
     return () => {
       eventos.removeEventListener('annotation-ready', aoReceberAnotacao);
+      eventos.removeEventListener('study-ready', aoReceberGuia);
       eventos.close();
     };
-  }, [aplicarAnotacao]);
+  }, [aplicarAnotacao, aplicarGuiaEstudo]);
 
   useEffect(() => {
     function aoPressionar(evento: KeyboardEvent) {
@@ -181,6 +248,10 @@ export function App() {
   }
 
   const passo = sessao?.passos[passoAtual] ?? null;
+  const guia = passo ? (guiasEstudo[passo.id] ?? montarGuiaMecanico(passo)) : null;
+  const arquivoAtual = passo?.arquivos[arquivoAtivo] ?? null;
+  const estudoArquivo =
+    guia?.arquivos.find((arquivo) => arquivo.caminho === arquivoAtual?.caminho) ?? null;
 
   return (
     <main className="flex min-h-screen flex-col bg-[#080c13] text-slate-100">
@@ -188,15 +259,18 @@ export function App() {
 
       <section className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4">
-          {passo ? (
+          {passo && guia ? (
             <>
-              <CurrentCommitPanel passo={passo} />
+              <CurrentCommitPanel passo={passo} guia={guia} />
               <AffectedFilesList
                 arquivos={passo.arquivos}
+                estudos={guia.arquivos}
                 ativo={arquivoAtivo}
                 onSelecionar={setArquivoAtivo}
               />
               <div className="min-h-[46vh]">
+                <ImplementationFlow guia={guia} />
+                <FileLearningPanel arquivo={estudoArquivo} />
                 <CodeViewer mostrarArquivos={false} />
               </div>
             </>

@@ -4,8 +4,11 @@ import {
   montarBlocosPasso,
   riscoTexto,
 } from '../../../../src/shared/review-presenter.ts';
+import { ProductCommitOverview } from '../Study/ProductCommitOverview';
+import { StudyDetails } from '../Study/StudyDetails';
 
 import type { Anotacao, Passo } from '../../../../src/shared/session-schema.ts';
+import type { GuiaEstudo } from '../../../../src/shared/study-guide-schema.ts';
 
 const riscoClasses: Record<Anotacao['risco'], string> = {
   baixo: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-100',
@@ -34,36 +37,27 @@ function Badge({ children, className }: { children: string; className: string })
   );
 }
 
-function Bloco({ titulo, texto }: { titulo: string; texto: string }) {
-  return (
-    <section className="min-w-0 rounded-lg border border-white/10 bg-white/[0.035] p-4">
-      <h3 className="text-xs font-medium uppercase tracking-[0.14em] text-slate-500">{titulo}</h3>
-      <p className="mt-2 break-words text-sm leading-6 text-slate-300">{texto}</p>
-    </section>
-  );
-}
-
 function mensagemCurta(mensagem: string | null): string {
   return mensagem?.split(/\r?\n/, 1)[0]?.trim() || 'Sem mensagem de commit';
 }
 
-export function CurrentCommitPanel({ passo }: { passo: Passo }) {
+export function CurrentCommitPanel({ passo, guia }: { passo: Passo; guia: GuiaEstudo }) {
   const blocos = montarBlocosPasso(passo);
   const anotacaoPendente = !passo.anotacao;
   const risco = blocos.risco;
   const categoria = blocos.categoria;
   const arquivosTexto = passo.stats.arquivos === 1 ? '1 arquivo' : `${passo.stats.arquivos} arquivos`;
-  const textoRisco =
-    passo.anotacao?.risco_motivo ?? `Risco ${riscoTexto[risco]} atribuido automaticamente.`;
-
   return (
     <article className="min-w-0 rounded-lg border border-white/10 bg-[#101620]/94 p-5">
       <div className="min-w-0">
-        <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-cyan-200">
-          Review guiado #{passo.indice + 1}
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-cyan-200">
+            Review guiado #{passo.indice + 1}
+          </p>
+          <span className="text-xs uppercase tracking-[0.12em] text-slate-600">Entrega em uma frase</span>
+        </div>
         <h2 className="mt-2 min-w-0 break-words text-2xl font-semibold leading-8 text-white">
-          {blocos.titulo}
+          {guia.produto.entrega.texto}
         </h2>
         <p className="mt-2 min-w-0 break-words text-sm leading-6 text-slate-400">
           {mensagemCurta(passo.mensagem)}
@@ -84,12 +78,8 @@ export function CurrentCommitPanel({ passo }: { passo: Passo }) {
         </Badge>
       </div>
 
-      <div className="mt-5 grid min-w-0 gap-3 md:grid-cols-2">
-        <Bloco titulo="O que mudou" texto={blocos.oQueMudou} />
-        <Bloco titulo="Por que importa" texto={blocos.porQueImporta} />
-        <Bloco titulo="Onde revisar" texto={blocos.ondeRevisar} />
-        <Bloco titulo="Risco" texto={textoRisco} />
-      </div>
+      <ProductCommitOverview guia={guia} />
+      <StudyDetails guia={guia} />
     </article>
   );
 }

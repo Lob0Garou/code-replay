@@ -30,7 +30,7 @@ export class ClaudeAnotador implements Anotador {
   }
 }
 
-async function executarClaude(
+export async function executarClaude(
   prompt: string,
   cwd: string | undefined,
   timeoutMs: number,

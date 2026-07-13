@@ -3,8 +3,10 @@ import {
   nomeArquivoCurto,
   statusArquivoTexto,
 } from '../../../../src/shared/review-presenter.ts';
+import { rotuloCamada, rotuloRelevancia } from '../../../../src/study/presenter.ts';
 
 import type { Arquivo } from '../../../../src/shared/session-schema.ts';
+import type { ArquivoEstudo } from '../../../../src/shared/study-guide-schema.ts';
 
 const statusDotClasses: Record<Arquivo['status'], string> = {
   A: 'bg-emerald-300',
@@ -15,11 +17,12 @@ const statusDotClasses: Record<Arquivo['status'], string> = {
 
 type AffectedFilesListProps = {
   arquivos: Arquivo[];
+  estudos: ArquivoEstudo[];
   ativo: number;
   onSelecionar: (indice: number) => void;
 };
 
-export function AffectedFilesList({ arquivos, ativo, onSelecionar }: AffectedFilesListProps) {
+export function AffectedFilesList({ arquivos, estudos, ativo, onSelecionar }: AffectedFilesListProps) {
   if (arquivos.length === 0) {
     return null;
   }
@@ -40,10 +43,11 @@ export function AffectedFilesList({ arquivos, ativo, onSelecionar }: AffectedFil
         </span>
       </header>
 
-      <div className="mt-4 grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="mt-4 grid min-w-0 gap-px overflow-hidden rounded-lg border border-white/10 bg-white/10 sm:grid-cols-2">
         {arquivos.map((arquivo, indice) => {
           const selecionado = indice === ativo;
           const status = statusArquivoTexto[arquivo.status];
+          const estudo = estudos.find((item) => item.caminho === arquivo.caminho);
 
           return (
             <button
@@ -51,10 +55,10 @@ export function AffectedFilesList({ arquivos, ativo, onSelecionar }: AffectedFil
               type="button"
               title={`${arquivo.caminho} - ${status}`}
               onClick={() => onSelecionar(indice)}
-              className={`min-w-0 rounded-lg border p-3 text-left transition ${
+              className={`min-w-0 p-3 text-left transition ${
                 selecionado
-                  ? 'border-cyan-300/40 bg-cyan-300/10 shadow-[0_0_0_1px_rgba(103,232,249,0.12)]'
-                  : 'border-white/10 bg-white/[0.035] hover:border-white/20 hover:bg-white/[0.055]'
+                  ? 'bg-cyan-300/10 shadow-[inset_3px_0_0_rgba(103,232,249,0.75)]'
+                  : 'bg-[#0d131c] hover:bg-white/[0.055]'
               }`}
             >
               <div className="flex min-w-0 items-center gap-2">
@@ -71,9 +75,17 @@ export function AffectedFilesList({ arquivos, ativo, onSelecionar }: AffectedFil
               </div>
 
               <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
-                <span className="shrink-0 rounded-md border border-white/10 bg-white/[0.035] px-2 py-0.5 text-xs font-medium text-slate-300">
-                  {status}
-                </span>
+                <div className="flex min-w-0 flex-wrap gap-1.5">
+                  <span className="shrink-0 text-xs font-medium text-slate-400">{status}</span>
+                  {estudo ? (
+                    <>
+                      <span className="text-xs text-slate-600">·</span>
+                      <span className="text-xs text-slate-400">{rotuloCamada[estudo.camada]}</span>
+                      <span className="text-xs text-slate-600">·</span>
+                      <span className="text-xs text-slate-500">{rotuloRelevancia[estudo.relevancia]}</span>
+                    </>
+                  ) : null}
+                </div>
                 {selecionado ? (
                   <span className="min-w-0 truncate text-xs font-medium text-cyan-100">em foco</span>
                 ) : null}
