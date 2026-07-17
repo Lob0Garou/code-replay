@@ -197,6 +197,29 @@ test('extrai passos de commits reais e monta sessao valida', async () => {
     desde.map((passo) => passo.mensagem),
     ['altera a.ts e adiciona b', 'move a.ts para src', 'remove b e adiciona binario'],
   );
+
+  const segundoCommit = passos[1];
+  assert.ok(segundoCommit);
+  const ate = await extrairPassosDeCommits(fixtureRepo, {
+    desde: passos[0].id,
+    ate: segundoCommit.id,
+  });
+  assert.deepEqual(
+    ate.map((passo) => passo.mensagem),
+    ['altera a.ts e adiciona b'],
+  );
+});
+
+test('rejeita ate sem referencia base em desde', async () => {
+  await criarRepoComQuatroCommits();
+  const passos = await extrairPassosDeCommits(fixtureRepo, { commits: 4 });
+  const segundoCommit = passos[1];
+  assert.ok(segundoCommit);
+
+  await assert.rejects(
+    extrairPassosDeCommits(fixtureRepo, { ate: segundoCommit.id }),
+    /A opção ate exige uma referência base em desde\./,
+  );
 });
 
 test('GitBlobProvider le conteudo textual, fallback de deletado e binario', async () => {

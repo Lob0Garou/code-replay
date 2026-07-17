@@ -13,9 +13,11 @@ import type { Anotador } from '../annotator/types.ts';
 import { GitBlobProvider } from '../core/blob.ts';
 import { resolverGitRoot } from '../core/git.ts';
 import { extrairPassosDeCommits, montarSessao } from '../core/steps.ts';
+import { validarMeetingPlanContraSessao } from '../meeting/meeting-plan-loader.ts';
 import { montarSessaoShadowParaExport } from './cmd-record.ts';
 import { broadcast, createApp } from '../server/app.ts';
 import { openBrowser } from '../server/open-browser.ts';
+import type { MeetingPlan } from '../shared/meeting-plan-schema.ts';
 import type { Sessao } from '../shared/session-schema.ts';
 import type { GuiaEstudo } from '../shared/study-guide-schema.ts';
 import { gerarGuiaEstudo } from '../study/pipeline.ts';
@@ -29,6 +31,8 @@ export interface OpcoesServirRepositorio {
   sessaoId?: string;
   commits?: number;
   desde?: string;
+  ate?: string;
+  meetingPlan?: MeetingPlan;
   log?: (mensagem: string) => void;
 }
 
@@ -44,29 +48,55 @@ export async function servirRepositorio(
   const log = opts.log ?? ((mensagem: string) => console.log(mensagem));
   const repoRoot = await resolverGitRoot(opts.caminho);
   const sessao = await montarSessaoRepositorio(repoRoot, opts);
-  const blobs = new GitBlobProvider(repoRoot);
-  const app = createApp({ sessao, blobs });
-  const guiasEstudo = new Map<string, GuiaEstudo>();
 
-  app.get('/api/study-guides', (_req, res) => {
-    res.json(Object.fromEntries(guiasEstudo));
-  });
+  if (opts.meetingPlan) {
+    validarMeetingPlanContraSessao(opts.meetingPlan, sessao);
+  }
+
+  const blobs = new GitBlobProvider(repoRoot);
+  const app = opts.meetingPlan
+    ? createApp({
+        sessao,
+        blobs,
+        runtime: { mode: 'meeting' },
+        meetingPlan: opts.meetingPlan,
+      })
+    : createApp({ sessao, blobs });
+  const guiasEstudo = opts.meetingPlan ? null : new Map<string, GuiaEstudo>();
+
+  if (guiasEstudo) {
+    app.get('/api/study-guides', (_req, res) => {
+      res.json(Object.fromEntries(guiasEstudo));
+    });
+  }
 
   const { porta, server } = await iniciarServidor(app, opts.porta);
   const url = `http://127.0.0.1:${porta}`;
 
-  log(
-    `Code Replay rodando em ${url} — ${sessao.passos.length} passos (anotação em segundo plano: ${opts.provider})`,
-  );
+  if (opts.meetingPlan) {
+    const totalCapitulos = opts.meetingPlan.chapters.length;
+    const rotuloCapitulo = totalCapitulos === 1 ? 'capítulo' : 'capítulos';
+    log(`Code Replay em modo reunião — ${totalCapitulos} ${rotuloCapitulo}.`);
+    log(`Apresentação: ${url}`);
+    log(`Console privado: ${url}/?visao=apresentador`);
+  } else {
+    log(
+      `Code Replay rodando em ${url} — ${sessao.passos.length} passos (anotação em segundo plano: ${opts.provider})`,
+    );
+  }
 
   if (opts.abrirNavegador) {
     openBrowser(url);
   }
 
-  void prepararAnalisesEmSegundoPlano(sessao, opts.provider, guiasEstudo, log).catch((error: unknown) => {
-    const mensagem = error instanceof Error ? error.message : String(error);
-    log(`Erro na análise em segundo plano: ${mensagem}`);
-  });
+  if (guiasEstudo) {
+    void prepararAnalisesEmSegundoPlano(sessao, opts.provider, guiasEstudo, log).catch(
+      (error: unknown) => {
+        const mensagem = error instanceof Error ? error.message : String(error);
+        log(`Erro na análise em segundo plano: ${mensagem}`);
+      },
+    );
+  }
 
   return {
     porta,
@@ -99,11 +129,12 @@ async function montarSessaoRepositorio(
   const passos = await extrairPassosDeCommits(repoRoot, {
     commits,
     desde: opts.desde,
+    ate: opts.ate,
   });
 
   return montarSessao(repoRoot, passos, {
     tipo: 'commits',
-    ref: 'HEAD',
+    ref: opts.ate ?? 'HEAD',
     base: opts.desde ?? `HEAD~${commits}`,
   });
 }

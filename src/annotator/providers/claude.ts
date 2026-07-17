@@ -2,6 +2,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 
 import type { Anotador, EntradaAnotacao, AnotacaoIa } from '../types.ts';
+import {
+  criarCoordenadorEncerramentoStdin,
+  enviarPromptSeguro,
+} from './process-stdin.ts';
 import { executarComCorrecao } from './validacao.ts';
 import type { ExecutorPrompt } from './validacao.ts';
 
@@ -47,9 +51,18 @@ export async function executarClaude(
     let stderr = '';
     let finalizado = false;
     const temporizador = setTimeout(() => {
+      if (coordenadorStdin.temFalhaPendente()) {
+        return;
+      }
+
       child.kill();
       concluir(undefined, new Error(`claude excedeu ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
+    const coordenadorStdin = criarCoordenadorEncerramentoStdin({
+      processo: child,
+      cancelarTimeoutProvider: () => clearTimeout(temporizador),
+      concluir: (error) => concluir(undefined, error),
+    });
 
     function concluir(resposta?: string, error?: Error): void {
       if (finalizado) {
@@ -57,7 +70,7 @@ export async function executarClaude(
       }
 
       finalizado = true;
-      clearTimeout(temporizador);
+      coordenadorStdin.finalizar();
 
       if (error) {
         reject(error);
@@ -74,8 +87,16 @@ export async function executarClaude(
       stderr += chunk.toString('utf8');
     });
 
-    child.once('error', (error) => concluir(undefined, error));
+    child.once('error', (error) => {
+      if (!coordenadorStdin.temFalhaPendente()) {
+        concluir(undefined, error);
+      }
+    });
     child.once('close', (code, signal) => {
+      if (coordenadorStdin.aoFechar()) {
+        return;
+      }
+
       if (code === 0) {
         concluir(stdout);
         return;
@@ -85,7 +106,7 @@ export async function executarClaude(
       concluir(undefined, new Error(`claude encerrou com codigo ${code ?? 'n/a'} (${signal ?? 'sem sinal'})${detalhe}`));
     });
 
-    child.stdin?.end(prompt, 'utf8');
+    enviarPromptSeguro(child.stdin, prompt, coordenadorStdin.aoFalhar);
   });
 }
 

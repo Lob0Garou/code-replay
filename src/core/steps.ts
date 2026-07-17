@@ -10,6 +10,7 @@ import { runGit } from './git.ts';
 export interface OpcoesExtracao {
   commits?: number;
   desde?: string;
+  ate?: string;
 }
 
 interface CommitInfo {
@@ -59,14 +60,19 @@ async function ultimosShas(repoRoot: string, commits: number): Promise<string[]>
 
 async function carregarCommits(repoRoot: string, opcoes: OpcoesExtracao): Promise<CommitInfo[]> {
   if (opcoes.desde) {
+    const ate = opcoes.ate ?? 'HEAD';
     const { stdout } = await runGit(repoRoot, [
       'log',
       '--reverse',
       `--format=${FORMATO_LOG}`,
-      `${opcoes.desde}..HEAD`,
+      `${opcoes.desde}..${ate}`,
     ]);
 
     return parseCommits(stdout);
+  }
+
+  if (opcoes.ate) {
+    throw new Error('A opção ate exige uma referência base em desde.');
   }
 
   const limite = opcoes.commits ?? 10;
