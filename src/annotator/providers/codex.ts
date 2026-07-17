@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { Anotador, EntradaAnotacao, AnotacaoIa } from '../types.ts';
+import {
+  criarCoordenadorEncerramentoStdin,
+  enviarPromptSeguro,
+} from './process-stdin.ts';
 import { executarComCorrecao } from './validacao.ts';
 import type { ExecutorPrompt } from './validacao.ts';
 
@@ -74,9 +78,18 @@ async function executarProcesso(
     let stderr = '';
     let finalizado = false;
     const temporizador = setTimeout(() => {
+      if (coordenadorStdin.temFalhaPendente()) {
+        return;
+      }
+
       child.kill();
       concluir(new Error(`${comando} excedeu ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
+    const coordenadorStdin = criarCoordenadorEncerramentoStdin({
+      processo: child,
+      cancelarTimeoutProvider: () => clearTimeout(temporizador),
+      concluir: (error) => concluir(error),
+    });
 
     function concluir(error?: Error): void {
       if (finalizado) {
@@ -84,7 +97,7 @@ async function executarProcesso(
       }
 
       finalizado = true;
-      clearTimeout(temporizador);
+      coordenadorStdin.finalizar();
 
       if (error) {
         reject(error);
@@ -98,8 +111,16 @@ async function executarProcesso(
       stderr += chunk.toString('utf8');
     });
 
-    child.once('error', (error) => concluir(error));
+    child.once('error', (error) => {
+      if (!coordenadorStdin.temFalhaPendente()) {
+        concluir(error);
+      }
+    });
     child.once('close', (code, signal) => {
+      if (coordenadorStdin.aoFechar()) {
+        return;
+      }
+
       if (code === 0) {
         concluir();
         return;
@@ -109,7 +130,7 @@ async function executarProcesso(
       concluir(new Error(`${comando} encerrou com codigo ${code ?? 'n/a'} (${signal ?? 'sem sinal'})${detalhe}`));
     });
 
-    child.stdin?.end(prompt, 'utf8');
+    enviarPromptSeguro(child.stdin, prompt, coordenadorStdin.aoFalhar);
   });
 }
 

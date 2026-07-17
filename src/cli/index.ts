@@ -12,6 +12,7 @@ import { resolverGitRoot } from '../core/git.ts';
 import { extrairPassosDeCommits, montarSessao } from '../core/steps.ts';
 import { DEFAULT_PORT } from '../shared/constants.ts';
 import { sessionSchema } from '../shared/session-schema.ts';
+import { carregarMeetingPlan } from '../meeting/meeting-plan-loader.ts';
 import { createApp } from '../server/app.ts';
 import { FixtureBlobProvider } from '../server/fixture-blobs.ts';
 import { openBrowser } from '../server/open-browser.ts';
@@ -24,6 +25,8 @@ const USO = `Uso:
       Serve um replay dos commits do repositório.
     replay <caminho> [--port 4517] [--no-open] [--provider codex|claude|none] [--sessao <id|ultima>]
       Serve uma gravação feita pelo gravador.
+    replay <caminho> --modo-reuniao --roteiro <arquivo.json> [--port 4517] [--no-open]
+      Serve uma apresentação curada pelo roteiro, sem anotações ou guias gerados por IA.
     replay --fixture [--port 4517] [--no-open]
       Serve a sessão demo embutida.
     replay demo [--port 4517] [--no-open]
@@ -61,6 +64,8 @@ Opções:
   --desde <ref>      Usa commits em <ref>..HEAD
   --sessao <id>      Usa uma sessão shadow por id ou "ultima"
   --export <arquivo> Exporta a sessão e encerra
+  --modo-reuniao     Ativa a apresentação curada, sem processamento de IA
+  --roteiro <arquivo> Usa o roteiro JSON obrigatório do modo reunião
   --help             Mostra esta ajuda`;
 
 interface ValoresCli {
@@ -74,6 +79,8 @@ interface ValoresCli {
   desde?: string;
   sessao?: string;
   export?: string;
+  'modo-reuniao'?: boolean;
+  roteiro?: string;
 }
 
 function packageRoot(): string {
@@ -134,6 +141,42 @@ function normalizarProvider(valores: ValoresCli): OpcoesServirRepositorio['provi
 
   if (provider === 'codex' || provider === 'claude' || provider === 'none') {
     return provider;
+  }
+
+  return null;
+}
+
+function validarFlagsMeeting(valores: ValoresCli, comando: string | undefined): string | null {
+  if (valores['modo-reuniao'] !== true) {
+    return valores.roteiro !== undefined ? '--roteiro exige --modo-reuniao.' : null;
+  }
+
+  if (valores.roteiro === undefined) {
+    return '--roteiro é obrigatório com --modo-reuniao.';
+  }
+
+  const flagsIncompativeis: Array<keyof ValoresCli> = [
+    'fixture',
+    'sem-ia',
+    'provider',
+    'commits',
+    'desde',
+    'sessao',
+    'export',
+  ];
+
+  for (const flag of flagsIncompativeis) {
+    if (valores[flag] !== undefined) {
+      return `--${flag} é incompatível com --modo-reuniao.`;
+    }
+  }
+
+  if (!comando) {
+    return 'O caminho do repositório é obrigatório no modo reunião.';
+  }
+
+  if (comando === 'demo') {
+    return 'O comando demo não aceita --modo-reuniao; informe o caminho de um repositório.';
   }
 
   return null;
@@ -220,6 +263,22 @@ async function iniciarFixture(valores: ValoresCli): Promise<void> {
 }
 
 async function iniciarRepositorio(caminhoRepo: string, valores: ValoresCli): Promise<boolean> {
+  if (valores['modo-reuniao'] === true) {
+    const meetingPlan = await carregarMeetingPlan(valores.roteiro!);
+
+    await servirRepositorio({
+      caminho: caminhoRepo,
+      porta: normalizarPorta(valores.port),
+      abrirNavegador: valores['no-open'] !== true,
+      provider: 'none',
+      desde: meetingPlan.source.baseRef,
+      ate: meetingPlan.source.headRef,
+      meetingPlan,
+    });
+
+    return true;
+  }
+
   const provider = normalizarProvider(valores);
 
   if (!provider) {
@@ -269,6 +328,8 @@ export async function main(args: string[]): Promise<number> {
         desde: { type: 'string' },
         sessao: { type: 'string' },
         export: { type: 'string' },
+        'modo-reuniao': { type: 'boolean' },
+        roteiro: { type: 'string' },
       },
     });
   } catch (error) {
@@ -284,6 +345,13 @@ export async function main(args: string[]): Promise<number> {
   if (valores.help) {
     console.log(USO);
     return 0;
+  }
+
+  const erroFlagsMeeting = validarFlagsMeeting(valores, comando);
+
+  if (erroFlagsMeeting) {
+    console.error(`Erro: ${erroFlagsMeeting}`);
+    return 2;
   }
 
   const modoFixture = valores.fixture === true || comando === 'demo';

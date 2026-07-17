@@ -29,6 +29,20 @@ replay --help
 
 ## Uso rápido
 
+### Modo reunião
+
+O modo reunião carrega um roteiro local já revisado, agrupa os commits em capítulos e abre as evidências correspondentes sem iniciar IA.
+
+```powershell
+replay C:\caminho\para\repo --modo-reuniao --roteiro C:\caminho\para\meeting.json
+```
+
+O servidor local oferece dois endereços: `/` é a apresentação pública e `/?visao=apresentador` é o console privado. Compartilhe somente a janela pública. O console privado nunca abre automaticamente; quando necessário, abra manualmente o segundo endereço apenas na máquina do apresentador.
+
+Esse modo funciona inteiramente no ambiente local, sem IA e sem envio externo. O roteiro é lido do disco e a apresentação não depende de deploy ou serviço remoto.
+
+Use `←` e `→` para navegar, `O` para voltar à visão geral, `Q` para abrir as perguntas prováveis, `E` para abrir as evidências e `Esc` para fechar painéis. O roteiro define a base e o head da revisão, os estados de validação, as perguntas prováveis e o fechamento da apresentação.
+
 ### 1. Replay de commits
 
 ```powershell
@@ -71,7 +85,7 @@ replay --fixture
 replay demo
 ```
 
-Na UI: `Espaço` alterna play/pausa, `←` e `→` navegam passos, `R` reinicia, `1/2/3` mudam velocidade. Ao final, a timeline fica clicável para voltar a qualquer passo.
+Na UI: `Espaço`, `←` e `→` avançam ou navegam pelos passos, e `R` reinicia. Ao final, a timeline fica clicável para voltar a qualquer passo.
 
 ## Referência de comandos
 
@@ -83,6 +97,7 @@ Na UI: `Espaço` alterna play/pausa, `←` e `→` navegam passos, `R` reinicia,
 | `replay <caminho> --sessao <id\|ultima>` | Serve uma sessão gravada por shadow-commits. |
 | `replay <caminho> --provider codex\|claude\|none` | Escolhe o provider de anotação em segundo plano. |
 | `replay <caminho> --sem-ia` | Usa somente anotação mecânica local. |
+| `replay <caminho> --modo-reuniao --roteiro <meeting.json>` | Serve uma apresentação local com janela pública e console privado, sem IA ou envio externo. |
 | `replay <caminho> --port 4517` | Define a porta preferida do servidor local. |
 | `replay <caminho> --no-open` | Não abre o navegador automaticamente. |
 | `replay --fixture` | Serve a sessão demo embutida. |

@@ -6,6 +6,7 @@
     "moduleResolution": "bundler",
     "noEmit": true,
     "strict": true,
+    "allowImportingTsExtensions": true,
     "types": ["vite/client"]
   },
   "include": ["src", "../src/shared"]

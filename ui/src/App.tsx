@@ -2,6 +2,8 @@ import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { CodeViewer } from './components/CodePane/CodeViewer';
+import { MeetingApp } from './components/Meeting/MeetingApp';
+import { MeetingPresenterConsole } from './components/Meeting/MeetingPresenterConsole';
 import { AffectedFilesList } from './components/Review/AffectedFilesList';
 import { CurrentCommitPanel } from './components/Review/CurrentCommitPanel';
 import { ManualReviewControls } from './components/Review/ManualReviewControls';
@@ -10,9 +12,12 @@ import { TimelineDrawer } from './components/Review/TimelineDrawer';
 import { FileLearningPanel } from './components/Study/FileLearningPanel';
 import { ImplementationFlow } from './components/Study/ImplementationFlow';
 import { useReplayStore } from './state/replayStore';
+import { runtimeConfigSchema } from '../../src/shared/runtime-config.ts';
 import { guiaEstudoSchema } from '../../src/shared/study-guide-schema.ts';
+import { resolverMeetingView } from '../../src/meeting/presenter.ts';
 import { montarGuiaMecanico } from '../../src/study/presenter.ts';
 
+import type { RuntimeConfig } from '../../src/shared/runtime-config.ts';
 import type { Anotacao, Sessao } from '../../src/shared/session-schema.ts';
 import type { GuiaEstudo } from '../../src/shared/study-guide-schema.ts';
 import type { ReactNode } from 'react';
@@ -86,6 +91,71 @@ function digitandoEmCampo(alvo: EventTarget | null): boolean {
 }
 
 export function App() {
+  const [runtime, setRuntime] = useState<RuntimeConfig | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function carregarRuntime() {
+      try {
+        const resposta = await fetch('/api/runtime', { signal: controller.signal });
+
+        if (!resposta.ok) {
+          throw new Error(`HTTP ${resposta.status}`);
+        }
+
+        const configuracao = runtimeConfigSchema.parse(await resposta.json());
+        setRuntime(configuracao);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        const mensagem = error instanceof Error ? error.message : 'Erro desconhecido';
+        setErro(mensagem);
+      }
+    }
+
+    void carregarRuntime();
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  if (erro) {
+    return (
+      <EstadoTela
+        titulo="Não foi possível iniciar"
+        texto={erro}
+        icone={<AlertTriangle className="h-5 w-5 text-rose-300" />}
+      />
+    );
+  }
+
+  if (!runtime) {
+    return (
+      <EstadoTela
+        titulo="Preparando experiência"
+        texto="Lendo a configuração local."
+        icone={<Loader2 className="h-5 w-5 animate-spin text-cyan-200" />}
+      />
+    );
+  }
+
+  if (runtime.mode === 'meeting') {
+    return resolverMeetingView(window.location.search) === 'presenter' ? (
+      <MeetingPresenterConsole />
+    ) : (
+      <MeetingApp />
+    );
+  }
+
+  return <StudyApp />;
+}
+
+function StudyApp() {
   const [estadoSessao, setEstadoSessao] = useState<EstadoSessao>({ tipo: 'carregando' });
   const [timelineAberta, setTimelineAberta] = useState(false);
   const sessao = useReplayStore((estado) => estado.sessao);
@@ -271,7 +341,9 @@ export function App() {
               <div className="min-h-[46vh]">
                 <ImplementationFlow guia={guia} />
                 <FileLearningPanel arquivo={estudoArquivo} />
-                <CodeViewer mostrarArquivos={false} />
+                <div className="h-[46vh] min-h-[22rem]">
+                  <CodeViewer mostrarArquivos={false} />
+                </div>
               </div>
             </>
           ) : (

@@ -15,11 +15,17 @@ type BlobResposta = {
 };
 
 type EstadoCodigo =
-  | { tipo: 'carregando' }
-  | { tipo: 'pronto'; conteudo: string; tokens: TokenLinha[][]; highlightDesativado: boolean }
-  | { tipo: 'binario'; bytes: number }
-  | { tipo: 'nao-encontrado' }
-  | { tipo: 'erro'; mensagem: string };
+  | { tipo: 'carregando'; chave: string }
+  | {
+      tipo: 'pronto';
+      chave: string;
+      conteudo: string;
+      tokens: TokenLinha[][];
+      highlightDesativado: boolean;
+    }
+  | { tipo: 'binario'; chave: string; bytes: number }
+  | { tipo: 'nao-encontrado'; chave: string }
+  | { tipo: 'erro'; chave: string; mensagem: string };
 
 type Segmento = { tipo: 'codigo' | 'gap'; inicio: number; fim: number };
 
@@ -300,15 +306,22 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
   const passoAtual = useReplayStore((estado) => estado.passoAtual);
   const arquivoAtivo = useReplayStore((estado) => estado.arquivoAtivo);
   const setArquivoAtivo = useReplayStore((estado) => estado.setArquivoAtivo);
-  const [estadoCodigo, setEstadoCodigo] = useState<EstadoCodigo>({ tipo: 'carregando' });
+  const passo = sessao?.passos[passoAtual] ?? null;
+  const arquivo = passo?.arquivos[arquivoAtivo] ?? passo?.arquivos[0] ?? null;
+  const chaveScroll = arquivo && passo ? `${passo.id}:${arquivo.caminho}` : 'sem-arquivo';
+  const [estadoCodigo, setEstadoCodigo] = useState<EstadoCodigo>({
+    tipo: 'carregando',
+    chave: chaveScroll,
+  });
   const [modoFoco, setModoFoco] = useState(true);
   const [gapsAbertos, setGapsAbertos] = useState<Set<number>>(new Set());
   const [chaveAnterior, setChaveAnterior] = useState('sem-arquivo');
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const passo = sessao?.passos[passoAtual] ?? null;
-  const arquivo = passo?.arquivos[arquivoAtivo] ?? passo?.arquivos[0] ?? null;
-  const chaveScroll = arquivo && passo ? `${passo.id}:${arquivo.caminho}` : 'sem-arquivo';
+  const estadoExibido: EstadoCodigo =
+    estadoCodigo.chave === chaveScroll
+      ? estadoCodigo
+      : { tipo: 'carregando', chave: chaveScroll };
 
   // Trocou de arquivo/passo: recolhe os gaps (os índices não valem entre arquivos).
   // Ajuste de estado durante o render — padrão recomendado, sem effect/cascata.
@@ -317,13 +330,22 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
     setGapsAbertos(new Set());
   }
 
-  useScrollToHighlight(containerRef, chaveScroll, arquivo?.linhasDestaque ?? []);
+  useScrollToHighlight(
+    containerRef,
+    chaveScroll,
+    arquivo?.linhasDestaque ?? [],
+    estadoCodigo.tipo === 'pronto' && estadoCodigo.chave === chaveScroll,
+  );
 
   useEffect(() => {
     let cancelado = false;
 
-    async function carregarCodigo(passoSelecionado: Passo, arquivoSelecionado: Arquivo) {
-      setEstadoCodigo({ tipo: 'carregando' });
+    async function carregarCodigo(
+      passoSelecionado: Passo,
+      arquivoSelecionado: Arquivo,
+      chaveSelecionada: string,
+    ) {
+      setEstadoCodigo({ tipo: 'carregando', chave: chaveSelecionada });
 
       try {
         const blob = await buscarBlob(passoSelecionado, arquivoSelecionado);
@@ -333,25 +355,34 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
         }
 
         if (arquivoSelecionado.binario || blob.binario) {
-          setEstadoCodigo({ tipo: 'binario', bytes: bytesTexto(blob.conteudo) });
+          setEstadoCodigo({
+            tipo: 'binario',
+            chave: chaveSelecionada,
+            bytes: bytesTexto(blob.conteudo),
+          });
           return;
         }
 
         const totalLinhas = blob.conteudo.split('\n').length;
         const highlightDesativado = totalLinhas > LIMITE_HIGHLIGHT_LINHAS;
-        const chave = chaveBlob(passoSelecionado, arquivoSelecionado);
-        let tokens = tokenCache.get(chave);
+        let tokens = tokenCache.get(chaveSelecionada);
 
         if (!tokens) {
           // Arquivo gigante: pular o highlight síncrono (trava a thread) e ir de texto puro.
           tokens = highlightDesativado
             ? []
             : await tokenizarLinhas(blob.conteudo, arquivoSelecionado.linguagem);
-          tokenCache.set(chave, tokens);
+          tokenCache.set(chaveSelecionada, tokens);
         }
 
         if (!cancelado) {
-          setEstadoCodigo({ tipo: 'pronto', conteudo: blob.conteudo, tokens, highlightDesativado });
+          setEstadoCodigo({
+            tipo: 'pronto',
+            chave: chaveSelecionada,
+            conteudo: blob.conteudo,
+            tokens,
+            highlightDesativado,
+          });
         }
       } catch (error) {
         if (cancelado) {
@@ -359,12 +390,12 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
         }
 
         if (error instanceof BlobNaoEncontrado) {
-          setEstadoCodigo({ tipo: 'nao-encontrado' });
+          setEstadoCodigo({ tipo: 'nao-encontrado', chave: chaveSelecionada });
           return;
         }
 
         const mensagem = error instanceof Error ? error.message : 'Erro desconhecido';
-        setEstadoCodigo({ tipo: 'erro', mensagem });
+        setEstadoCodigo({ tipo: 'erro', chave: chaveSelecionada, mensagem });
       }
     }
 
@@ -372,12 +403,12 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
       return;
     }
 
-    void carregarCodigo(passo, arquivo);
+    void carregarCodigo(passo, arquivo, chaveScroll);
 
     return () => {
       cancelado = true;
     };
-  }, [passo, arquivo]);
+  }, [arquivo, chaveScroll, passo]);
 
   const linhasRemocao = useMemo(
     () => new Set(arquivo?.marcadoresRemocao.map((marcador) => marcador.apos) ?? []),
@@ -462,16 +493,16 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
           </div>
         ) : null}
 
-        {estadoCodigo.tipo === 'carregando' ? <SkeletonCodigo /> : null}
+        {estadoExibido.tipo === 'carregando' ? <SkeletonCodigo /> : null}
 
-        {estadoCodigo.tipo === 'binario' ? (
+        {estadoExibido.tipo === 'binario' ? (
           <EstadoCard
             titulo="Arquivo binário"
-            texto={`Arquivo binário — ${formatarBytes(estadoCodigo.bytes)}.`}
+            texto={`Arquivo binário — ${formatarBytes(estadoExibido.bytes)}.`}
           />
         ) : null}
 
-        {estadoCodigo.tipo === 'nao-encontrado' ? (
+        {estadoExibido.tipo === 'nao-encontrado' ? (
           <EstadoCard
             titulo="Blob não encontrado"
             texto="Não foi possível carregar o conteúdo deste arquivo para o passo selecionado."
@@ -479,23 +510,23 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
           />
         ) : null}
 
-        {estadoCodigo.tipo === 'erro' ? (
+        {estadoExibido.tipo === 'erro' ? (
           <EstadoCard
             titulo="Falha ao carregar código"
-            texto={estadoCodigo.mensagem}
+            texto={estadoExibido.mensagem}
             tipo="erro"
           />
         ) : null}
 
-        {estadoCodigo.tipo === 'pronto'
+        {estadoExibido.tipo === 'pronto'
           ? (() => {
-              const linhas = quebrarLinhas(estadoCodigo.conteudo);
+              const linhas = quebrarLinhas(estadoExibido.conteudo);
               const total = linhas.length;
               const visiveis = focoAtivo
                 ? faixasVisiveis(total, arquivo.linhasDestaque, [...linhasRemocao])
                 : ([[1, total]] as Array<[number, number]>);
               const segmentos = construirSegmentos(total, visiveis);
-              const tokensPorLinha = estadoCodigo.tokens;
+              const tokensPorLinha = estadoExibido.tokens;
 
               return (
                 <div
@@ -503,7 +534,7 @@ export function CodeViewer({ mostrarArquivos = true }: CodeViewerProps) {
                     arquivo.status === 'D' ? 'opacity-55 grayscale' : ''
                   }`}
                 >
-                  {estadoCodigo.highlightDesativado ? (
+                  {estadoExibido.highlightDesativado ? (
                     <div className="mx-4 mb-2 rounded border border-amber-300/20 bg-amber-300/[0.06] px-3 py-1.5 text-xs text-amber-100/90">
                       Arquivo grande ({total.toLocaleString('pt-BR')} linhas) — destaque de sintaxe
                       desativado para manter o replay fluido.
